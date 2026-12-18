@@ -1,12 +1,12 @@
-# Codex Pulse 1.6
+# Codex Pulse 1.7
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
 See how fast Codex is responding, how many tokens a turn used, and how much input came from cache. Codex Pulse is an independent macOS menu bar app built with SwiftUI and AppKit. Use English or Simplified Chinese. Right-click the waveform and choose **语言 · Language** to override the system language.
 
-<p align="center"><img src="docs/menu-en.png" width="396" alt="Menu showing 51.8 output tokens per second, 31,900 tokens used, a 93% cache hit rate and a seven-day comparison"></p>
+<p align="center"><img src="docs/menu-en.png" width="360" alt="Menu showing 51.8 output tokens per second, 31,900 tokens used, a 93% cache hit rate and a two-minute trend"></p>
 
-The menu works on its own with local Codex session logs. The optional composer display needs a compatible Dream Skin session. Both previews use fictional data.
+The menu works on its own with local Codex session logs. The optional inline readout uses a private connection for a desktop session you open through Pulse. Both previews use fictional data.
 
 ## Build and run
 
@@ -20,8 +20,8 @@ open ".build/package/Codex Pulse.app"
 The build produces an ad hoc signed app for local use. To keep it, quit Pulse and move the app from `.build/package` to your Applications folder. The app has no external Swift dependencies. Node.js is only needed for the browser tests.
 
 1. Run a Codex task that writes local session logs. Click the waveform in the macOS menu bar.
-2. Use **Pin** to pin a session. Without a window match, Pulse normally follows the most recently active local main session.
-3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), toggle composer readings (**Show usage in composer**) or quit (**Quit Codex Pulse**).
+2. Click **Details** for the seven-day comparison, speed bands and full token breakdown. Click the pin icon to follow one session. Without a window match, Pulse normally follows the most recently active local main session.
+3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), open the desktop with the inline readout (**Open ChatGPT via Pulse…**) or quit (**Quit Codex Pulse**).
 
 ## Read the numbers
 
@@ -43,17 +43,17 @@ A turn can include multiple model calls. The cache percentage uses cumulative ca
 
 <img src="docs/composer.png" width="774" alt="Sample composer with blue output speed, neutral turn usage and a neutral cache percentage">
 
-New installations start in menu-only mode. Right-click the waveform and enable **Show usage in composer** to use an existing Dream Skin session. Pulse keeps an explicit setting from an earlier version. With a verified connection, it adds a temporary readout between the permission and model controls. Only the live output speed and its dot change color. As space shrinks, cache and turn usage disappear first. Pulse hides the readout if it would cover the editor. There is no floating window.
+Pulse can place a temporary readout between permissions and the model picker without an overlay. Only live output speed and its dot change color. The other two values keep the toolbar color. Readings collapse in narrow layouts and move out of the way of drafts.
 
-Dream Skin is a separate tool and is not bundled. This integration uses a privileged local debugging connection and depends on desktop markup. Use only with a trusted local setup. To disconnect, turn off **Show usage in composer**.
+### Connect for one desktop session
 
-### Recover after a desktop update
+1. Finish active work and save any draft. Right-click the waveform and choose **Open ChatGPT via Pulse…**. If ChatGPT is closed, choose **Open and connect**.
+2. If ChatGPT is already running, you can choose **Open once after quit** and quit ChatGPT yourself with ⌘Q within two minutes. Cancel the pending launch from the menu at any time. Pulse never closes the desktop app for you.
+3. In a connected session, turn **Show usage in composer** off or on without restarting. To use the normal desktop launch, quit ChatGPT and open it directly.
 
-1. Click **Reconnect…**. **Retry only** checks the existing connection without opening another app.
-2. If the old process is gone, save drafts and finish active tasks. **Use Dream Skin…** invokes the interactive apply action on a verified Dream Skin 1.5.26 installation. Confirm any restart in Dream Skin only when ready. For other builds, use the Dream Skin menu to reapply the skin.
-3. Pulse reconnects when a valid local session becomes available. During dictation, editing or a narrow layout, it can hide the label while keeping the connection.
+This is an experimental desktop integration. Pulse verifies the installed production ChatGPT app before opening a private debugging pipe. No network port is opened. A small helper holds duplicate descriptors until the desktop closes, so exiting Pulse does not normally interrupt ChatGPT. Do not force-quit the helper. Restarting Pulse loses the existing connection. Use the menu or repeat the launch steps when convenient.
 
-The composer has been checked against synthetic layouts, including hidden controls and stacked rows. A real desktop connection still depends on the host version and the local Dream Skin session.
+The layout and pipe lifecycle were tested with an isolated Electron fixture. Desktop builds can differ. If the connection is unavailable, check **Details** in the menu and see [security and compatibility](SECURITY.md).
 
 ## Local data and limitations
 

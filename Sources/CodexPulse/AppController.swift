@@ -23,17 +23,24 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var poll: Task<Void, Never>?
     private var isTerminating = false
     private var connectionIssue: ComposerIssue?
-    private var retryRequested = false
-    private var recovery: Process?
+    private var launchTask: Task<Void, Never>?
+    private var bridgeTask: Task<Void, Never>?
+    private var hostPID: pid_t?
+    private var windowTitle: String?
+    private var pending = PendingOpen()
 
     private var connectionNote: String? {
-        guard !hidden else { return nil }
-        if recovery != nil { return pulseText("等待 Dream Skin 确认", "Waiting for Dream Skin") }
+        if pending.isArmed { return pulseText("等待你退出 ChatGPT，点按取消", "Waiting for ChatGPT to quit · click to cancel") }
+        if launchTask != nil { return pulseText("正在验证并打开 ChatGPT", "Verifying and opening ChatGPT") }
+        if hidden { return ComposerIssue.disabled.message }
+        if hostPID == nil { return (connectionIssue ?? .closed).message }
         return connectionIssue?.message
     }
 
-    private var canRecover: Bool {
-        !hidden && recovery == nil && connectionIssue?.needsSkin == true
+    private var openTitle: String {
+        if pending.isArmed { return pulseText("取消等待", "Cancel pending launch") }
+        if hostPID != nil { return pulseText("重新连接输入栏", "Reconnect composer") }
+        return pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…")
     }
 
     override init() {
@@ -75,8 +82,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         isTerminating = true
         timer?.invalidate()
         historyTask?.cancel()
+        pending.cancel()
+        launchTask?.cancel()
         Task {
+            await launchTask?.value
             await poll?.value
+            await bridgeTask?.value
             await composer.disconnect()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -89,45 +100,55 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func tick() {
         guard poll == nil, !isTerminating else { return }
+        if pending.isArmed && pending.consumeIfReady(running: DesktopLaunch.alreadyRunning, now: Date()) {
+            launchDesktop()
+        }
         poll = Task {
             defer { poll = nil }
-            let enabled = !hidden
-            let hosts = enabled ? NSWorkspace.shared.runningApplications.compactMap { app -> ComposerHost? in
-                guard app.bundleIdentifier == "com.openai.codex" || app.bundleIdentifier == "com.openai.codex.beta"
-                else { return nil }
-                let version = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey:
-                    "CFBundleShortVersionString") as? String
-                return ComposerHost(pid: app.processIdentifier, version: version)
-            } : []
-            let retry = retryRequested
-            retryRequested = false
-            let prepared = await composer.prepare(hosts: hosts, enabled: enabled, retry: retry)
-            guard enabled == !hidden, !isTerminating else { return }
-            let title = try? prepared.get()
+            let title = hidden ? nil : windowTitle
             let chosen = lockedID
             let now = Date()
             applyAppearance(await appearanceReader.current(at: now))
             let result = await store.poll(lockedID: chosen, now: now, windowTitle: title)
             guard chosen == lockedID, !isTerminating else { return }
-            let resize = reading?.quotas.count != result.quotas.count ||
-                (reading?.snapshot.turnTotal == nil) != (result.snapshot.turnTotal == nil) ||
-                reading?.selectionSource != result.selectionSource
             if reading?.selected?.id != result.selected?.id { clearPerformance() }
             reading = result
             refreshPerformance(now: now)
             speedGrade = stabilizer.update(snapshot: result.snapshot, sessionID: result.selected?.id,
                                            thresholds: performance.daily.thresholds)
-            let hadNotice = connectionNote != nil
+            updateDetails()
+            refreshComposer(result, matching: title)
+        }
+    }
+
+    // The menu must not wait for the desktop while it loads or reloads.
+    private func refreshComposer(_ result: SessionReading, matching title: String?) {
+        guard let pid = hostPID, !hidden, bridgeTask == nil, !isTerminating else { return }
+        let lock = lockedID
+        bridgeTask = Task {
+            defer { bridgeTask = nil }
+            let prepared = await composer.prepare(enabled: true)
+            guard !hidden, !isTerminating, hostPID == pid, lock == lockedID else { return }
             switch prepared {
             case .failure(let reason):
-                connectionIssue = enabled ? reason : nil
-            case .success:
+                connectionIssue = reason
+                windowTitle = nil
+            case .success(let current):
+                windowTitle = current
+                // Wait one local meter tick when changing windows instead of
+                // briefly displaying the previous conversation's numbers.
+                if current != title && lock == nil {
+                    await composer.render(nil)
+                    return
+                }
                 let metrics = InlineMetrics(snapshot: result.snapshot, totalMode: totalMode,
                                             hasSession: result.selected != nil, failed: result.errorMessage != nil,
-                                            locked: chosen != nil, speedGrade: speedGrade, language: .current)
-                connectionIssue = await composer.render(hidden ? nil : metrics)
+                                            locked: lock != nil, speedGrade: speedGrade, language: .current)
+                let issue = await composer.render(metrics)
+                guard hostPID == pid, !hidden else { return }
+                connectionIssue = issue
             }
-            updateDetails(resize: resize || hadNotice != (connectionNote != nil))
+            updateDetails()
         }
     }
 
@@ -190,7 +211,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                      onTogglePin: { [weak self] in self?.follow(isLocked ? nil : selectedID) },
                      onOptions: { [weak self] in self?.showOptions() },
                      connectionNotice: connectionNote,
-                     onReconnect: canRecover ? { [weak self] in self?.reconnect() } : nil)
+                     onReconnect: launchTask == nil ? { [weak self] in self?.reconnect() } : nil,
+                     onResize: { [weak self] height in
+                         guard let self, details.isShown else { return }
+                         details.contentSize = NSSize(width: 360, height: height)
+                     })
     }
 
     @objc private func openStatusItem() {
@@ -239,10 +264,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let connectionNote {
             menu.addItem(withTitle: connectionNote, action: nil, keyEquivalent: "").isEnabled = false
         }
-        if canRecover {
-            add(pulseText("恢复连接…", "Reconnect…"), action: #selector(reconnect), to: menu)
+        if launchTask == nil && (hostPID == nil || connectionIssue == .unavailable) {
+            add(openTitle, action: #selector(reconnect), to: menu)
         }
-        add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
+        if hostPID != nil {
+            add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
+        }
         let speeds = submenu(pulseText("速度指标", "Rate metric"), of: menu)
         add(pulseText("输出速度", "Output speed"), action: #selector(chooseSpeed(_:)), to: speeds, checked: !totalMode, value: "output")
         add(pulseText("总消耗速度（输入＋输出）", "Total rate (input + output)"), action: #selector(chooseSpeed(_:)), to: speeds, checked: totalMode, value: "total")
@@ -324,9 +351,17 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     @objc private func toggleBar() {
-        preferences.set(!hidden, forKey: "barHidden")
+        if hidden {
+            if hostPID == nil { reconnect(); return }
+            preferences.set(false, forKey: "barHidden")
+        } else {
+            preferences.set(true, forKey: "barHidden")
+            pending.cancel()
+            windowTitle = nil
+            Task { await composer.disconnect() }
+        }
         connectionIssue = nil
-        updateDetails(resize: true)
+        updateDetails()
         tick()
     }
 
@@ -339,56 +374,69 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reconnect() {
-        guard canRecover else { return }
+        guard launchTask == nil, !isTerminating else { return }
+        if pending.isArmed {
+            pending.cancel()
+            updateDetails()
+            return
+        }
+        if hostPID != nil {
+            preferences.set(false, forKey: "barHidden")
+            connectionIssue = nil
+            Task { await composer.disconnect(); tick() }
+            return
+        }
         details.close()
+        let running = DesktopLaunch.alreadyRunning
         let alert = NSAlert()
-        let integrated = SkinRecovery.installedEntry() != nil
-        alert.messageText = connectionIssue?.message ?? pulseText("恢复连接", "Reconnect")
-        alert.informativeText = integrated
-            ? pulseText("Dream Skin 将请求重新应用当前皮肤，可能需要重启 ChatGPT。请先保存草稿并等待任务结束。只有在 Dream Skin 中确认才会重启。也可以只重试现有连接。",
-                        "Dream Skin will ask to reapply the current skin. Save drafts and finish active tasks first. A restart requires your confirmation in Dream Skin. You can also retry the existing connection.")
-            : pulseText("请在 Dream Skin 菜单栏中选择「重新应用皮肤」。如果提示重启，请先保存草稿并等待任务结束。连接恢复后，Pulse 会自动接入。没有 Dream Skin 时仍可使用菜单栏。",
-                        "Choose Reapply Skin from the Dream Skin menu. Save drafts and finish active tasks before confirming a restart. Pulse reconnects automatically. The menu works without Dream Skin.")
-        alert.addButton(withTitle: pulseText("仅重试", "Retry only"))
-        if integrated { alert.addButton(withTitle: pulseText("通过 Dream Skin 恢复…", "Use Dream Skin…")) }
+        alert.messageText = pulseText("通过 Pulse 打开 ChatGPT", "Open ChatGPT via Pulse")
+        let instructions = running
+            ? pulseText("先保存草稿并完成任务。选择下方操作后，请在两分钟内自行按 ⌘Q 退出 ChatGPT，Pulse 会将它重新打开一次。", "Finish tasks and save drafts first. After choosing the action below, quit ChatGPT with ⌘Q within two minutes. Pulse will reopen it once.")
+            : pulseText("仅本次启动使用输入栏连接。", "Use the composer connection for this launch only.")
+        let explanation = pulseText("Pulse 使用私有调试管道读取窗口标题并显示用量，不开放网络端口。实验功能，桌面端更新可能影响兼容性。", "Pulse uses a private debugging pipe to read the window title and display usage. No network port is opened. Desktop updates may affect this experimental feature.")
+        alert.informativeText = instructions + "\n\n" + explanation
+        alert.addButton(withTitle: running ? pulseText("退出后打开一次", "Open once after quit") : pulseText("打开并连接", "Open and connect"))
         alert.addButton(withTitle: pulseText("取消", "Cancel")).keyEquivalent = "\u{1b}"
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            retryRequested = true
-            tick()
-        } else if integrated && response == .alertSecondButtonReturn && canRecover {
-            requestSkinRepair()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if running {
+            pending.arm(now: Date())
+            updateDetails()
+        } else {
+            launchDesktop()
         }
     }
 
-    /// The user explicitly requested Dream Skin's interactive menu action.
-    /// Never run a command from state.json or pass an unattended restart flag.
-    private func requestSkinRepair() {
-        guard let entry = SkinRecovery.installedEntry() else { return }
-        let process = Process()
-        process.executableURL = entry
-        process.currentDirectoryURL = entry.deletingLastPathComponent()
-        process.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-                               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.recovery = nil
-                self.retryRequested = true
-                self.updateDetails(resize: true)
-                self.tick()
+    private func launchDesktop() {
+        guard hostPID == nil, launchTask == nil, !isTerminating else { return }
+        launchTask = Task {
+            defer { launchTask = nil; updateDetails() }
+            do {
+                let session = try await DesktopLaunch.start()
+                hostPID = session.pid
+                preferences.set(false, forKey: "barHidden")
+                connectionIssue = .noPage
+                await composer.connect(output: session.output, input: session.input)
+                session.onExit { [weak self] in
+                    guard let self, hostPID == session.pid else { return }
+                    hostPID = nil
+                    windowTitle = nil
+                    connectionIssue = .closed
+                    Task { await self.composer.hostExited() }
+                    updateDetails()
+                }
+            } catch {
+                let issue = error as? ComposerIssue ?? .launchFailed
+                connectionIssue = issue
+                if !isTerminating {
+                    let alert = NSAlert()
+                    alert.messageText = issue.message
+                    alert.informativeText = pulseText("菜单栏仍可使用。请检查 ChatGPT 安装位置和版本后重试。", "The menu is still available. Check your ChatGPT installation and try again.")
+                    alert.runModal()
+                }
             }
         }
-        do {
-            try process.run()
-            recovery = process
-        } catch {
-            NSAlert(error: error).runModal()
-        }
     }
+
     @objc private func chooseSpeed(_ sender: NSMenuItem) {
         setSpeed(total: sender.representedObject as? String == "total")
     }

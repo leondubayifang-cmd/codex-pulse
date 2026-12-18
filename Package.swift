@@ -7,7 +7,9 @@ let package = Package(
     products: [.executable(name: "CodexPulse", targets: ["CodexPulse"])],
     targets: [
         .target(name: "PulseCore"),
-        .executableTarget(name: "CodexPulse", dependencies: ["PulseCore"]),
+        .target(name: "PulseLaunch"),
+        .executableTarget(name: "PulseGuard"),
+        .executableTarget(name: "CodexPulse", dependencies: ["PulseCore", "PulseLaunch"]),
         .testTarget(name: "PulseCoreTests", dependencies: ["PulseCore"])
     ]
 )

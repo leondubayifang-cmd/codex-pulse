@@ -6,6 +6,8 @@ struct TrendView: View {
     let totalMode: Bool
     let now: Date
     let lastRateAt: Date?
+    var compact = false
+    var live = false
 
     private static let span: TimeInterval = 120
 
@@ -30,64 +32,84 @@ struct TrendView: View {
     var body: some View {
         let intervals = segments
         let peak = intervals.map(\.rate).max()
-        let ink: Color = totalMode ? .blue : .teal
-        VStack(spacing: 4) {
+        let ink: Color = totalMode ? .teal : .accentColor
+        VStack(spacing: 5) {
             Canvas { context, size in
-                let plot = CGRect(x: 2, y: 3, width: max(1, size.width - 4), height: max(1, size.height - 6))
-                var guidelines = Path()
-                for y in [plot.minY, plot.midY, plot.maxY] {
-                    guidelines.move(to: CGPoint(x: plot.minX, y: y))
-                    guidelines.addLine(to: CGPoint(x: plot.maxX, y: y))
+                let plot = CGRect(x: 3, y: 4, width: max(1, size.width - 6), height: max(1, size.height - 8))
+                var guide = Path()
+                for y in [plot.midY, plot.maxY] {
+                    guide.move(to: CGPoint(x: plot.minX, y: y))
+                    guide.addLine(to: CGPoint(x: plot.maxX, y: y))
                 }
-                context.stroke(guidelines, with: .color(.secondary.opacity(0.22)),
+                context.stroke(guide, with: .color(.secondary.opacity(0.19)),
                                style: StrokeStyle(lineWidth: 0.65, dash: [2, 4]))
                 let ceiling = max(1, peak ?? 0)
+                var line = Path()
+                var area = Path()
+                var runStart = plot.minX
                 var previous: Segment?
-                var measured = Path()
-                var points = Path()
+                var lastPoint = CGPoint.zero
+                func closeRun() {
+                    area.addLine(to: CGPoint(x: lastPoint.x, y: plot.maxY))
+                    area.addLine(to: CGPoint(x: runStart, y: plot.maxY))
+                    area.closeSubpath()
+                }
+                // A new run starts after any gap. Connect only adjacent observed intervals.
                 for interval in intervals {
                     let y = plot.maxY - plot.height * interval.rate / ceiling
-                    let start = plot.minX + plot.width * interval.start / Self.span
-                    let end = plot.minX + plot.width * interval.end / Self.span
-                    if end - start < 1.25 {
-                        points.addEllipse(in: CGRect(x: end - 1.6, y: y - 1.6, width: 3.2, height: 3.2))
+                    let point = CGPoint(x: plot.minX + plot.width * interval.end / Self.span, y: y)
+                    if let previous, abs(previous.end - interval.start) < 0.001 {
+                        let mid = (lastPoint.x + point.x) / 2
+                        let a = CGPoint(x: mid, y: lastPoint.y)
+                        let b = CGPoint(x: mid, y: point.y)
+                        line.addCurve(to: point, control1: a, control2: b)
+                        area.addCurve(to: point, control1: a, control2: b)
                     } else {
-                        if let previous, abs(previous.end - interval.start) < 0.001 {
-                            let previousY = plot.maxY - plot.height * previous.rate / ceiling
-                            measured.move(to: CGPoint(x: start, y: previousY))
-                            measured.addLine(to: CGPoint(x: start, y: y))
-                        }
-                        measured.move(to: CGPoint(x: start, y: y))
-                        measured.addLine(to: CGPoint(x: end, y: y))
+                        if previous != nil { closeRun() }
+                        runStart = plot.minX + plot.width * interval.start / Self.span
+                        let start = CGPoint(x: runStart, y: y)
+                        line.move(to: start)
+                        area.move(to: start)
+                        line.addLine(to: point)
+                        area.addLine(to: point)
                     }
                     previous = interval
+                    lastPoint = point
                 }
-                context.stroke(measured, with: .color(ink),
-                               style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                context.fill(points, with: .color(ink))
+                guard previous != nil else { return }
+                closeRun()
+                let wash = Gradient(colors: [ink.opacity(0.16), ink.opacity(0.01)])
+                context.fill(area, with: .linearGradient(wash, startPoint: .zero, endPoint: CGPoint(x: 0, y: plot.maxY)))
+                context.stroke(line, with: .color(ink), style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                if live {
+                    context.fill(Path(ellipseIn: CGRect(x: lastPoint.x - 2.6, y: lastPoint.y - 2.6,
+                                                       width: 5.2, height: 5.2)), with: .color(ink))
+                }
             }
-            .frame(height: 48)
+            .frame(height: compact ? 54 : 60)
             .overlay {
                 if intervals.isEmpty {
                     Text(verbatim: lastRateAt == nil
                          ? pulseText("等待速度采样", "Waiting for speed samples")
                          : pulseText("近两分钟没有速度采样", "No samples in the last two minutes"))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .background(.regularMaterial, in: Capsule())
                 }
             }
             HStack {
                 Text(pulseText("2 分钟前", "2 min ago"))
                 Spacer()
-                if let peak { Text(verbatim: pulseText("峰值 ", "Peak ") + Self.compact(peak) + " tok/s") }
+                if !compact, let peak {
+                    Text(verbatim: pulseText("峰值 ", "Peak ") + Self.compact(peak) + " tok/s")
+                } else if compact && totalMode {
+                    Text(pulseText("总消耗速度", "Total token rate"))
+                }
                 Spacer()
                 Text(pulseText("现在", "Now"))
             }
             .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .help(pulseText("每段横线表示该采样区间的平均速度。超过 30 秒的采样空档留白。",
-                        "Each segment shows the interval average. Gaps longer than 30 seconds stay blank."))
+        .help(pulseText("按各采样区间的平均速度绘制。超过 30 秒的采样空档留白。",
+                        "The chart connects interval averages. Gaps longer than 30 seconds stay blank."))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(totalMode
                             ? pulseText("最近两分钟总消耗速度", "Total token rate over the last two minutes")

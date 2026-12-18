@@ -18,102 +18,188 @@ struct UsageDetails: View {
     let onOptions: () -> Void
     var connectionNotice: String? = nil
     var onReconnect: (() -> Void)? = nil
+    var onResize: ((CGFloat) -> Void)? = nil
+
+    // Use the property wrapper directly so Command Line Tools need no SwiftUIMacros plugin.
+    private typealias PageState = SwiftUI.State<Bool>
+    @PageState private var isShowingDetails = false
 
     private let inputColor = Color.blue
     private let outputColor = Color.teal
     @Environment(\.colorScheme) private var scheme
 
+    // Keep the page outside the timeline so a fresh reading preserves the current page and scroll position.
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let connectionNotice {
-                HStack(spacing: 7) {
-                    Image(systemName: "link")
-                        .foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(verbatim: connectionNotice)
-                        .lineLimit(1).minimumScaleFactor(0.82).help(connectionNotice)
-                    Spacer(minLength: 0)
-                    if let onReconnect {
-                        Button(pulseText("恢复连接…", "Reconnect…"), action: onReconnect)
-                            .controlSize(.small).fixedSize()
-                    }
-                }
-                .font(.system(size: 11))
-                .padding(.horizontal, 16).padding(.bottom, 8)
-                .frame(height: 32)
-            }
-            if source != .none || !quotas.isEmpty {
-                Divider()
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if source != .none {
-                                currentMetrics
-                                sectionDivider
-                                dailySection
-                                sectionDivider
-                            }
-                            quotaSection(now: clock.date)
-                            if source != .none {
-                                sectionDivider
-                                trendSection(now: clock.date)
-                                sectionDivider
-                                turnSection
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                if isShowingDetails {
+                    details(now: clock.date)
+                } else {
+                    overview(now: clock.date)
                 }
             }
         }
-        .frame(width: 396, height: min(fittingHeight, max(220, (NSScreen.main?.visibleFrame.height ?? 720) - 100)))
+        .frame(width: 360, height: panelHeight)
+        .onChange(of: panelHeight) { _, height in onResize?(height) }
     }
 
-    private var fittingHeight: CGFloat {
-        let notice: CGFloat = connectionNotice == nil ? 0 : 32
-        let quotaHeight = CGFloat(quotas.count) * 38
-        if source == .none {
-            return notice + (quotas.isEmpty ? 60 : min(400, 150 + quotaHeight))
-        }
-        // Keep the popover stable as samples arrive. Only the body scrolls on small screens.
-        return notice + min(710, 624 + quotaHeight)
+    private var panelHeight: CGFloat {
+        guard isShowingDetails else { return 268 }
+        let available = (NSScreen.main?.visibleFrame.height ?? 720) - 90
+        return min(724, max(260, available))
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: sessionTitle)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1).truncationMode(.middle)
-                    .help(sessionTitle)
-                Text(verbatim: pulseText("用量明细", "Usage") + (source == .none ? "" : " · " + source.displayTitle))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if locked || canPin {
-                Button(action: onTogglePin) {
-                    Label(locked ? pulseText("解锁", "Unpin") : pulseText("锁定", "Pin"),
-                          systemImage: locked ? "pin.slash" : "pin")
-                        .font(.system(size: 11, weight: .medium))
+        HStack(spacing: 4) {
+            if isShowingDetails {
+                icon("chevron.left", title: pulseText("返回概览", "Back to overview")) {
+                    isShowingDetails = false
                 }
-                .controlSize(.small)
-                .fixedSize()
-                .help(locked ? pulseText("恢复自动跟随会话", "Resume automatic session selection")
-                             : pulseText("持续查看这个会话的用量", "Keep showing usage for this session"))
             }
-            Button(action: onOptions) {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16)).frame(width: 23, height: 24)
-                    .contentShape(Rectangle())
+            Text(verbatim: sessionTitle)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle)
+                .help(sessionTitle + " · " + source.displayTitle)
+                .accessibilityValue(source.displayTitle)
+            Spacer(minLength: 2)
+            if let connectionNotice {
+                icon("link", title: connectionNotice, action: onReconnect ?? onOptions)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(pulseText("会话与显示选项", "Session and display options"))
-            .help(pulseText("会话与显示选项", "Session and display options"))
+            if locked || canPin {
+                icon(locked ? "pin.fill" : "pin",
+                     title: locked ? pulseText("解锁并自动跟随会话", "Unpin and follow the active session")
+                                   : pulseText("锁定当前会话", "Pin this session"),
+                     active: locked, action: onTogglePin)
+            }
+            icon("ellipsis", title: pulseText("会话与显示选项", "Session and display options"), action: onOptions)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(.leading, isShowingDetails ? 10 : 18)
+        .padding(.trailing, 12)
+        .frame(height: 44)
+    }
+
+    private func icon(_ name: String, title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(active ? ink(.good) : .secondary)
+                .frame(width: 24, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private func overview(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            currentMetrics
+                .padding(.top, 5)
+            TrendView(samples: snapshot.history, totalMode: totalMode, now: now,
+                      lastRateAt: snapshot.lastRateAt, compact: true, live: snapshot.rateKind == .recent)
+                .padding(.top, 12)
+            Spacer(minLength: 2)
+            if !quotas.isEmpty {
+                HStack(spacing: 22) {
+                    ForEach(orderedQuotas.prefix(2), id: \.windowMinutes) { quota in
+                        limitMeter(quota, now: now)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            HStack(spacing: 8) {
+                Text(verbatim: reportTime(now: now))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Button { isShowingDetails = true } label: {
+                    HStack(spacing: 4) {
+                        Text(pulseText("详情", "Details")).font(.system(size: 12, weight: .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(ink(.good))
+                    .frame(height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 9)
+    }
+
+    private func details(now: Date) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                currentMetrics
+                speedLegend.padding(.top, 10)
+                sectionDivider
+                dailySection
+                sectionDivider
+                trendSection(now: now)
+                sectionDivider
+                turnSection
+                sectionDivider
+                quotaSection(now: now)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 5)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var orderedQuotas: [QuotaWindow] {
+        quotas.sorted { $0.windowMinutes < $1.windowMinutes }
+    }
+
+    private func reportTime(now: Date) -> String {
+        guard let oldest = quotas.map(\.reportedAt).min() else {
+            return pulseText("暂无额度记录", "No limits reported yet")
+        }
+        if quotas.contains(where: { $0.freshness(at: now) == .clockSkew }) {
+            return pulseText("额度上报时间异常", "Check the limit report time")
+        }
+        let age = Self.relative(oldest, now: now)
+        let stale = quotas.contains { $0.freshness(at: now) == .stale }
+        return pulseText("额度上报 · " + age, (stale ? "Last report " : "Limits reported ") + age)
+    }
+
+    private func limitMeter(_ quota: QuotaWindow, now: Date) -> some View {
+        let freshness = quota.freshness(at: now)
+        let remaining = max(0, min(100, 100 - quota.usedPercent))
+        let percent = remaining.formatted(.number.precision(.fractionLength(0...1))) + "%"
+        let value = switch freshness {
+        case .current: pulseText(percent, percent + " left")
+        case .stale: pulseText("上次 " + percent, percent + " left")
+        case .expired: pulseText("待更新", "Expired")
+        case .clockSkew: "—"
+        }
+        let title = Self.windowName(quota.windowMinutes, summary: true)
+        let current = freshness == .current
+        return VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: title).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(verbatim: value).monospacedDigit().fontWeight(.medium)
+                    .foregroundStyle(current ? Color.primary : .secondary)
+            }
+            .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
+            GeometryReader { space in
+                Capsule().fill(.quaternary)
+                    .overlay(alignment: .leading) {
+                        if current || freshness == .stale {
+                            Capsule().fill(current ? Color.accentColor.opacity(0.8) : .secondary)
+                                .frame(width: space.size.width * remaining / 100)
+                        }
+                    }
+            }
+            .frame(height: 3)
+        }
+        .accessibilityElement(children: .combine)
+        .help(pulseText("上报时间 ", "Reported ") + Self.dateTime(quota.reportedAt))
     }
 
     // A darker palette on light materials keeps the small grade labels legible.
@@ -138,25 +224,40 @@ struct UsageDetails: View {
             : speed.label(pulseText("较快", "Fast"), pulseText("正常", "Normal"), pulseText("偏慢", "Slow"), idle)
         let warmingUp = snapshot.cachePercent != nil && (1...2).contains(performance.turnNumber)
         let cacheStatus = warmingUp ? pulseText("预热中", "Warm-up") : pulseText("采样中", "Sampling")
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                metric(pulseText("输出速度", "Output"), value: Self.reading(rate), unit: "tok/s", grade: speed, status: speedStatus)
-                    .help(pulseText("每秒输出的 token 数。连续 3 次采样落在新档位才切换颜色。上次速度只作参考。",
-                                    "Output tokens per second. Three consecutive readings in a new band change the color. Last shows the previous average."))
-                metric(pulseText("本轮消耗", "This turn"), value: count(snapshot.turnTotal), unit: "tok", grade: turn,
-                       status: turn.label(pulseText("轻量", "Light"), pulseText("常规", "Typical"),
-                                          pulseText("较高", "High"), pulseText("待上报", "Pending")))
-                    .frame(width: 132)
-                    .help(pulseText("低于 100 万为轻量，100 万至不足 800 万为常规，800 万及以上为较高。",
-                                    "Light below 1M tokens, typical from 1M to under 8M, high at 8M or more."))
-                metric(pulseText("会话缓存", "Cache"), value: Self.reading(snapshot.cachePercent, suffix: "%"), grade: cache,
-                       status: cache.label(pulseText("优秀", "High"), pulseText("正常", "Normal"),
-                                           pulseText("偏低", "Low"), cacheStatus))
-                    .help(pulseText("会话累计缓存命中率。低于 90% 为偏低，90% 至不足 98% 为正常，98% 及以上为优秀。前两轮偏低时只提示预热。",
-                                    "Session cache hit rate. Low below 90%, normal from 90% to under 98%, high at 98% or more. Low readings get a two-turn warm-up."))
-            }
-            speedLegend
+        let outputTitle = previous && !isShowingDetails ? pulseText("上次输出", "Last output") : pulseText("输出速度", "Output")
+        let turnValue = isShowingDetails ? count(snapshot.turnTotal) : Self.compactTokens(snapshot.turnTotal)
+        return HStack(alignment: .top, spacing: isShowingDetails ? 7 : 10) {
+            metric(outputTitle, value: Self.reading(rate), unit: "tok/s", grade: speed, status: speedStatus,
+                   live: snapshot.rateKind == .recent)
+                .frame(width: isShowingDetails ? 98 : 106)
+                .help(pulseText("每秒输出的 token 数。连续 3 次采样落在新档位才切换颜色。上次速度只作参考。",
+                                "Output tokens per second. Three consecutive readings in a new band change the color. Last shows the previous average."))
+            metric(pulseText("本轮用量", "This turn"), value: turnValue, unit: "tok", grade: turn,
+                   status: turn.label(pulseText("轻量", "Light"), pulseText("常规", "Typical"),
+                                      pulseText("较高", "High"), pulseText("待上报", "Pending")))
+                .frame(width: isShowingDetails ? 113 : 106)
+                .help(pulseText("低于 100 万为轻量，100 万至不足 800 万为常规，800 万及以上为较高。",
+                                "Light below 1M tokens, typical from 1M to under 8M, high at 8M or more."))
+            metric(isShowingDetails ? pulseText("缓存", "Cache") : pulseText("缓存命中率", "Cache hit"), value: Self.reading(snapshot.cachePercent, suffix: "%"), grade: cache,
+                   status: cache.label(pulseText("优秀", "High"), pulseText("正常", "Normal"),
+                                       pulseText("偏低", "Low"), cacheStatus))
+                .help(pulseText("会话累计缓存命中率。低于 90% 为偏低，90% 至不足 98% 为正常，98% 及以上为优秀。前两轮偏低时只提示预热。",
+                                "Session cache hit rate. Low below 90%, normal from 90% to under 98%, high at 98% or more. Low readings get a two-turn warm-up."))
         }
+    }
+
+    private static func compactTokens(_ value: Int?) -> String {
+        guard let value, value >= 0 else { return "—" }
+        if value < 1_000 { return String(value) }
+        let units = ["K", "M", "B", "T", "P", "E"]
+        var scaled = Double(value)
+        for unit in units {
+            scaled /= 1_000
+            if scaled < 1_000 {
+                return scaled.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .down)) + unit
+            }
+        }
+        return String(value)
     }
 
     private var speedLegend: some View {
@@ -172,24 +273,30 @@ struct UsageDetails: View {
             Text(verbatim: pulseText("较快", "Fast") + " ≥ \(high)").foregroundStyle(ink(.good))
             Text("tok/s").foregroundStyle(.secondary)
         }
-        .font(.system(size: 11, weight: .medium)).monospacedDigit()
-        .lineLimit(1).minimumScaleFactor(0.9)
+        .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.8)
         .accessibilityElement(children: .combine)
         .help(pulseText("按同模型、同推理强度的过去 7 天输出速度调整分档。历史不足 10 轮时使用默认分档。",
                         "Bands use the last seven days at this model and effort. Defaults apply below ten turns."))
     }
 
     private func metric(_ title: String, value: String, unit: String? = nil,
-                        grade: PulseGrade, status: String) -> some View {
+                        grade: PulseGrade, status: String, live: Bool = false) -> some View {
         let tint = ink(grade)
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(verbatim: title).font(.system(size: 12)).foregroundStyle(.secondary)
-                Text(verbatim: status).font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
+                if isShowingDetails {
+                    Text(verbatim: status).font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
+                } else if live {
+                    Circle().fill(tint).frame(width: 5, height: 5)
+                        .alignmentGuide(.firstTextBaseline) { _ in 7 }
+                        .accessibilityHidden(true)
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(verbatim: value)
-                    .font(.system(size: 19, weight: .semibold)).monospacedDigit()
+                    .font(.system(size: isShowingDetails ? 17 : 24, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(tint)
                 if let unit, value != "—" {
                     Text(verbatim: unit).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -198,7 +305,9 @@ struct UsageDetails: View {
         }
         .lineLimit(1).minimumScaleFactor(0.78)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue([value, unit, status].compactMap { $0 }.joined(separator: " "))
     }
 
     // Keep displayed numbers on the same side of a boundary as their grade.
@@ -221,7 +330,7 @@ struct UsageDetails: View {
                 sectionTitle(pulseText("今日表现", "Today’s performance")).fixedSize()
                 Spacer(minLength: 6)
                 Text(verbatim: modelDescription)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .help(modelDescription + pulseText("。仅比较相同模型、相同推理强度的记录。",
                                                       ". Only this model and effort are compared."))
@@ -344,7 +453,8 @@ struct UsageDetails: View {
                 }
                 .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 112)
             }
-            TrendView(samples: snapshot.history, totalMode: totalMode, now: now, lastRateAt: snapshot.lastRateAt)
+            TrendView(samples: snapshot.history, totalMode: totalMode, now: now,
+                      lastRateAt: snapshot.lastRateAt, live: snapshot.rateKind == .recent)
         }
     }
 
@@ -354,7 +464,7 @@ struct UsageDetails: View {
             if quotas.isEmpty {
                 Text(pulseText("暂无额度记录", "No limits reported yet")).font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
-                ForEach(quotas.sorted { $0.windowMinutes < $1.windowMinutes }, id: \.windowMinutes) { quota in
+                ForEach(orderedQuotas, id: \.windowMinutes) { quota in
                     quotaRow(quota, now: now)
                 }
                 Text(pulseText("其他设备或客户端的使用可能影响实际余额。", "Activity on other devices or apps may change what’s left."))
@@ -454,7 +564,7 @@ struct UsageDetails: View {
         }
     }
 
-    private var sectionDivider: some View { Divider().padding(.vertical, 9) }
+    private var sectionDivider: some View { Divider().padding(.vertical, 13) }
 
     private func sectionTitle(_ title: String) -> some View {
         Text(verbatim: title).font(.system(size: 13, weight: .semibold))
@@ -517,15 +627,16 @@ struct UsageDetails: View {
         date.formatted(.dateTime.locale(displayLocale).month().day().hour().minute())
     }
 
-    private static func windowName(_ minutes: Int) -> String {
-        if minutes == 10_080 { return pulseText("每周额度", "Weekly limit") }
+    private static func windowName(_ minutes: Int, summary: Bool = false) -> String {
+        let ending = pulseText(summary ? "剩余" : "额度", " limit")
+        if minutes == 10_080 { return pulseText("每周", "Weekly") + ending }
         if minutes > 0, minutes.isMultiple(of: 1_440) {
-            return pulseText("\(minutes / 1_440) 天额度", "\(minutes / 1_440)-day limit")
+            return pulseText("\(minutes / 1_440) 天", "\(minutes / 1_440)-day") + ending
         }
         if minutes > 0, minutes.isMultiple(of: 60) {
-            return pulseText("\(minutes / 60) 小时额度", "\(minutes / 60)-hour limit")
+            return pulseText("\(minutes / 60) 小时", "\(minutes / 60)-hour") + ending
         }
-        return pulseText("\(minutes) 分钟额度", "\(minutes)-minute limit")
+        return pulseText("\(minutes) 分钟", "\(minutes)-minute") + ending
     }
 }
 

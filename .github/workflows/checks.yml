@@ -22,6 +22,8 @@ jobs:
           package-manager-cache: false
       - name: Test Swift package
         run: ./scripts/test.sh
+      - name: Check anonymous pipe lifecycle
+        run: ./scripts/test-launch.sh
       - name: Test composer against local sample markup
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

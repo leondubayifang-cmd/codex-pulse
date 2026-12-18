@@ -8,7 +8,7 @@ about: Report a reproducible problem with Codex Pulse / 提交可复现的问题
 - macOS
 - Codex Pulse
 - Desktop app / 桌面端
-- Dream Skin (only for inline readings / 仅输入栏问题需要)
+- How you opened ChatGPT (directly or via Pulse) / ChatGPT 启动方式（直接或通过 Pulse）
 
 **Affected view / 影响位置**
 
