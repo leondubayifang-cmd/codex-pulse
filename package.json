@@ -1,0 +1,10 @@
+{
+  "name": "codex-pulse-ui-tests",
+  "private": true,
+  "scripts": {
+    "test": "node scripts/test-composer.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

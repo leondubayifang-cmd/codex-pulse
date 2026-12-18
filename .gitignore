@@ -1,0 +1,45 @@
+# Swift Package Manager and Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserstate
+xcuserdata/
+
+# Locally built products, test dependencies and editor files
+*.app/
+*.dSYM/
+*.pkg
+*.dmg
+*.zip
+node_modules/
+.DS_Store
+.idea/
+.vscode/
+playwright-report/
+test-results/
+
+# Machine-specific state and private captures
+.codex/
+*.log
+*.jsonl
+*.sqlite*
+*.zst
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*.key
+/*.png
+/docs/superpowers/
+auth.json
+state.json
+credentials.json
+config.toml
+*.jsonl.*
+*.p8
+*.pfx
+*.cer
+*.provisionprofile
