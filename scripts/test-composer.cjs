@@ -54,7 +54,9 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     assert.ok(full.clicks);
     for (const part of ["51.8","tok/s","本轮","31.9K","缓存","93%"]) assert.ok(full.text.includes(part), part);
     function inside(row) {
-      assert.ok(row.box.left >= row.left+4 && row.box.right <= row.right-4);
+      assert.ok(row.box.width > 0, 'the inline reading must be visible');
+      assert.ok(row.box.left >= row.left+4 && row.box.right <= row.right-4,
+        `label [${row.box.left}, ${row.box.right}] outside controls [${row.left}, ${row.right}]`);
       assert.ok(Math.abs(row.box.left+row.box.right-row.left-row.right) <= 2);
       assert.ok(Math.abs(row.box.top+row.box.height/2-row.y) <= 1);
     }
@@ -115,17 +117,24 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     assert.equal(last.count, 1);
     assert.match(last.text, /上次.*总.*999K/u);
     inside(last);
-    await page.locator("body > section").evaluate(el=>el.style.width='512px');
-    await page.waitForTimeout(120);
+    // ResizeObserver can arrive late on a busy runner. Wait for
+    // the label to move or collapse, then check all geometry independently.
+    async function resize(width) {
+      const previous = (await gap()).box;
+      await page.locator("body > section").evaluate((el, width) => { el.style.width = width + "px"; }, width);
+      await page.waitForFunction(({left, width}) => {
+        const box = document.querySelector("body > section [data-codex-pulse]")?.getBoundingClientRect();
+        return box && (box.left !== left || box.width !== width);
+      }, previous, {polling: 25, timeout: 3500});
+    }
+    await resize(512);
     const small = await gap();
     inside(small);
     assert.match(small.text, /999K/);
-    await page.locator("body > section").evaluate(el=>el.style.width='375px');
-    await page.waitForTimeout(120);
+    await resize(375);
     assert.equal(await render({...metrics, state:"last", speed:"999K", totalMode:true, locked:true}), "noSpace");
     assert.ok(!(await gap()).box?.width, 'hide if controls nearly touch');
-    await page.locator("body > section").evaluate(el=>el.style.width='722px');
-    await page.waitForTimeout(120);
+    await resize(722);
     inside(await gap());
     await page.locator("body > section [data-composer-navigation-target=reasoning]").evaluate(el=>el.remove());
     assert.equal(await render(metrics), "noToolbar");
