@@ -3,6 +3,16 @@ import Testing
 @testable import PulseCore
 
 struct ComposerPageTests {
+    @Test func keepsOnlyAnUnambiguousCoveredWindowReady() {
+        let covered: [String: Any] = ["hidden": true, "focused": false, "title": "Ready"]
+        #expect(ComposerPage.window(covered, pageCount: 1)?.title == "Ready")
+        #expect(ComposerPage.window(covered, pageCount: 2) == nil)
+        #expect(ComposerPage.window(covered, pageCount: 0) == nil)
+        #expect(ComposerPage.window(["title": "Missing flags"], pageCount: 1) == nil)
+        let visible: [String: Any] = ["hidden": false, "focused": true, "title": "Selected"]
+        #expect(ComposerPage.window(visible, pageCount: 2)?.focused == true)
+    }
+
     @Test(arguments: [
         "https://example.org/index.html", "app://other/index.html", "app://user@-/index.html",
         "app://-/index.html.extra", "app://-/avatar-overlay-composition-surface.html",

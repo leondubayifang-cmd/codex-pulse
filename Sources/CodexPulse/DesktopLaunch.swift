@@ -20,7 +20,7 @@ struct DesktopLaunch: Sendable {
 
     /// The auxiliary executable and composer script must still be part of
     /// the signed build. No user-provided helper or desktop path is accepted.
-    private static func bundledGuard() -> URL? {
+    static func bundledGuard() -> URL? {
         let bundle = Bundle.main.bundleURL
         let helper = bundle.appending(path: "Contents/Helpers/PulseGuard")
         var code: SecStaticCode?

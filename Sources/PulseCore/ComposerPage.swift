@@ -27,6 +27,15 @@ public enum ComposerPage {
         return id
     }
 
+    /// macOS may report an occluded desktop as hidden. Keep a sole main
+    /// window ready, but never guess which of several hidden windows to use.
+    public static func window(_ value: Any?, pageCount: Int) -> (title: String, focused: Bool)? {
+        guard pageCount > 0, let page = value as? [String: Any],
+              let hidden = page["hidden"] as? Bool, !hidden || pageCount == 1,
+              let focused = page["focused"] as? Bool, let title = page["title"] as? String else { return nil }
+        return (title.utf8.count <= 4096 ? title : "", focused && !hidden)
+    }
+
     private static func isOverlay(_ route: String?) -> Bool {
         route?.split(whereSeparator: { "/?#".contains($0) }).first == "avatar-overlay"
     }

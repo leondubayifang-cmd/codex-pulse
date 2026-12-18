@@ -111,6 +111,8 @@ actor SessionClient {
     private var client: Int32 = -1
     private var host: pid_t?
     private var direct: ComposerBridge?
+    private var local: LocalComposer?
+    var reusingLocal: Bool { local != nil }
     private var managed = false
 
     deinit { if client >= 0 { close(client) } }
@@ -121,6 +123,7 @@ actor SessionClient {
         closeClient()
         host = pid
         direct = nil
+        local = nil
         if let path = Bundle.main.executableURL?.path,
            pulse_session_start(path, pid, output, input) == 0 {
             managed = true
@@ -132,11 +135,22 @@ actor SessionClient {
         }
     }
 
-    /// This path can never spawn an application. The peer must be another
-    /// instance of this build and have the original host's live session.
+    /// Prefer an existing verified loopback connection. Otherwise only a peer
+    /// from this build holding the original private pipe can restore a link.
+    /// Neither path can start, stop or change how the desktop is launched.
     func resume(pid: pid_t) -> Bool {
         guard host == nil, pid > 1 else { return false }
         host = pid
+        if let existing = LocalComposer.verified(pid: pid) {
+            // Automatic reuse needs the same signed resources as a manual launch.
+            guard DesktopLaunch.bundledGuard() != nil else {
+                host = nil
+                return false
+            }
+            local = existing
+            managed = false
+            return true
+        }
         managed = true
         guard let hello = exchange(.hello), hello.pid == pid, hello.issue == nil else {
             closeClient()
@@ -177,6 +191,7 @@ actor SessionClient {
     }
 
     func prepare() async -> Result<String, ComposerIssue> {
+        if let local { return await local.prepare() }
         if let direct { return await direct.prepare(enabled: true) }
         guard let reply = exchange(.prepare) else { return .failure(.unavailable) }
         if let issue = reply.issue { return .failure(issue) }
@@ -186,12 +201,14 @@ actor SessionClient {
 
     @discardableResult
     func render(_ metrics: InlineMetrics?) async -> ComposerIssue? {
+        if let local { return await local.render(metrics) }
         if let direct { return await direct.render(metrics) }
         guard let reply = exchange(.paint(metrics)) else { return .unavailable }
         return reply.issue
     }
 
     func disconnect() async {
+        if let local { await local.disconnect() }
         if let direct { await direct.disconnect() }
         if client >= 0 { _ = exchange(.clear) }
         closeClient()
@@ -201,6 +218,7 @@ actor SessionClient {
         guard host == pid else { return }
         closeClient()
         direct = nil
+        local = nil
         host = nil
         managed = false
     }

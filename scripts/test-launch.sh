@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sandbox="$(mktemp -d)"
-trap 'rm -f "$sandbox/guard" "$sandbox/desktop" "$sandbox/check" "$sandbox/link" "$sandbox/other" && rmdir "$sandbox"' EXIT
+trap 'rm -f "$sandbox/port" "$sandbox/guard" "$sandbox/desktop" "$sandbox/check" "$sandbox/link" "$sandbox/other" && rmdir "$sandbox"' EXIT
 flags=(-mmacosx-version-min=14.0 -Wall -Wextra -Werror -I Sources/PulseLaunch/include)
 clang "${flags[@]}" Sources/PulseGuard/main.c -o "$sandbox/guard"
 clang "${flags[@]}" scripts/fixtures/mock-desktop.c -o "$sandbox/desktop"
@@ -20,3 +20,8 @@ clang "${flags[@]}" Sources/PulseLaunch/LocalLink.c scripts/fixtures/local-link-
 codesign --force --sign - --options runtime --identifier local.codexpulse.link-test "$sandbox/link"
 cp "$sandbox/link" "$sandbox/other"
 "$sandbox/link" "$sandbox/other"
+
+# Only an eligible signed host's explicitly declared listener may be reused.
+clang "${flags[@]}" scripts/fixtures/desktop-port-check.c \
+    -framework Security -framework CoreFoundation -o "$sandbox/port"
+"$sandbox/port"

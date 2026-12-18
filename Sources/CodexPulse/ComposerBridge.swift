@@ -7,7 +7,6 @@ actor ComposerBridge {
     private let script: String?
     private var sessions: [String: String] = [:]
     private var selected: String?
-    private static let remove = "(document.querySelector('[data-codex-pulse]')?.disposePulse?.(), true)"
 
     init(scriptURL: URL? = Bundle.main.url(forResource: "Composer", withExtension: "js"),
          pipe: sending ComposerPipe? = nil) {
@@ -44,13 +43,11 @@ actor ComposerBridge {
                 if sessions[id] == nil {
                     sessions[id] = try pipe.call(.attach, ["targetId": id, "flatten": true])["sessionId"] as? String
                 }
-                guard let page = evaluate("({title:document.title, focused:document.hasFocus(), hidden:document.hidden})",
-                                          at: id) as? [String: Any],
-                      let title = page["title"] as? String else { detach(id); continue }
-                if page["hidden"] as? Bool == true { continue }
-                let focused = page["focused"] as? Bool == true
-                if focused || selected == id || choice == nil { choice = (id, title) }
-                if focused { break }
+                let value = evaluate(ComposerDisplay.probe, at: id)
+                if value == nil { detach(id); continue }
+                guard let page = ComposerPage.window(value, pageCount: ids.count) else { continue }
+                if page.focused || selected == id || choice == nil { choice = (id, page.title) }
+                if page.focused { break }
             }
             if let selected, selected != choice?.id { clear(selected) }
             selected = choice?.id
@@ -65,21 +62,15 @@ actor ComposerBridge {
     func render(_ metrics: InlineMetrics?) -> ComposerIssue? {
         guard let selected, let script, let pipe else { return .unavailable }
         pipe.begin()
-        guard let metrics, let bytes = try? JSONEncoder().encode(metrics) else {
+        guard let metrics else {
             clear(selected)
             return nil
         }
-        let call = "(\(script)\n)(\(String(decoding: bytes, as: UTF8.self)))"
-        switch evaluate(call, at: selected) as? String {
-        case "visible": return nil
-        case "noSpace": return .noSpace
-        case "editing": return .editing
-        case "noToolbar": return .noToolbar
-        default: return .unavailable
-        }
+        guard let call = try? ComposerDisplay.paint(metrics, script: script) else { return .unavailable }
+        return ComposerDisplay.issue(evaluate(call, at: selected))
     }
 
-    private func clear(_ id: String) { _ = evaluate(Self.remove, at: id) }
+    private func clear(_ id: String) { _ = evaluate(ComposerDisplay.remove, at: id) }
 
     private func detach(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
@@ -101,10 +92,7 @@ actor ComposerBridge {
 
     private func evaluate(_ expression: String, at id: String) -> Any? {
         guard let session = sessions[id], let pipe else { return nil }
-        // Bind every operation, including cleanup, to the same eligible document.
-        let checked = "((document)=>{if(document){return \(expression)}})(\(ComposerPage.documentExpression))"
-        let params: [String: Any] = ["expression": checked, "returnByValue": true, "silent": true]
-        let reply = try? pipe.call(.display, params, session: session)
+        let reply = try? pipe.call(.display, ComposerDisplay.parameters(expression), session: session)
         return (reply?["result"] as? [String: Any])?["value"]
     }
 }

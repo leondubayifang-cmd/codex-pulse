@@ -29,6 +29,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var connectionIssue: ComposerIssue?
     private var launchTask: Task<Void, Never>?
     private var bridgeTask: Task<Void, Never>?
+    private var disconnectTask: Task<Void, Never>?
+    private var reusingLocal = false
     private var manualTask: Task<Void, Never>?
     private var hostPID: pid_t?
     private var windowTitle: String?
@@ -106,6 +108,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             await launchTask?.value
             await poll?.value
             await bridgeTask?.value
+            await disconnectTask?.value
             await composer.disconnect()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -153,6 +156,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard hostPID == pid else { return }
         hostPID = nil
         restoredHost = nil
+        reusingLocal = false
         windowTitle = nil
         connectionIssue = .closed
         recovery.reset()
@@ -161,12 +165,22 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func retrySession(_ pid: pid_t) {
+        guard hostPID == pid, !isTerminating else { return }
         recovery.reset()
         windowTitle = nil
         connectionIssue = .noPage
-        Task {
-            guard hostPID == pid, !isTerminating else { return }
+        scheduleDisconnect()
+    }
+
+    // URLSession operations can suspend. Finish any outstanding render before
+    // clearing its label, and block new frames until cleanup completes.
+    private func scheduleDisconnect() {
+        guard disconnectTask == nil else { return }
+        let pendingFrame = bridgeTask
+        disconnectTask = Task {
+            await pendingFrame?.value
             await composer.disconnect()
+            disconnectTask = nil
             tick()
         }
     }
@@ -177,12 +191,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard let app = NSRunningApplication(processIdentifier: pid),
               app.bundleIdentifier == DesktopIdentity.identifier, !app.isTerminated,
               await composer.resume(pid: pid) else { return false }
+        let local = await composer.reusingLocal
         guard !app.isTerminated, !isTerminating, hostPID == nil, launchTask == nil else {
             await composer.hostExited(pid)
             return false
         }
         hostPID = pid
         restoredHost = app
+        reusingLocal = local
         connectionIssue = .noPage
         recovery.reset()
         windowTitle = nil
@@ -202,7 +218,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     // The menu must not wait for the desktop while it loads or reloads.
     private func refreshComposer(_ result: SessionReading, matching title: String?) {
-        guard !hidden, bridgeTask == nil, manualTask == nil, launchTask == nil, !isTerminating, !pending.isArmed else { return }
+        guard !hidden, bridgeTask == nil, disconnectTask == nil, manualTask == nil,
+              launchTask == nil, !isTerminating, !pending.isArmed else { return }
         guard let pid = hostPID else {
             guard let pid = DesktopLaunch.existingPID,
                   recovery.shouldProbe(pid: pid, enabled: !hidden, at: uptime) else { return }
@@ -368,13 +385,17 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         if let connectionNote {
             menu.addItem(withTitle: connectionNote, action: nil, keyEquivalent: "").isEnabled = false
+        } else if reusingLocal {
+            menu.addItem(withTitle: pulseText("输入栏已连接 · 复用本地连接", "Composer connected · existing local link"),
+                         action: nil, keyEquivalent: "").isEnabled = false
         }
         if launchTask == nil && (hostPID == nil || connectionIssue == .unavailable || sessionEnded || pending.isArmed) {
             add(openTitle, action: #selector(reconnect), to: menu)
         }
-        if hostPID != nil && !sessionEnded {
-            add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
+        if reusingLocal && recovery.failures >= 3 && !pending.isArmed {
+            add(pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…"), action: #selector(confirmLaunch), to: menu)
         }
+        add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
         let speeds = submenu(pulseText("速度指标", "Rate metric"), of: menu)
         add(pulseText("输出速度", "Output speed"), action: #selector(chooseSpeed(_:)), to: speeds, checked: !totalMode, value: "output")
         add(pulseText("总消耗速度（输入＋输出）", "Total rate (input + output)"), action: #selector(chooseSpeed(_:)), to: speeds, checked: totalMode, value: "total")
@@ -462,15 +483,14 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func toggleBar() {
         if hidden {
-            if hostPID == nil { reconnect(); return }
             preferences.set(false, forKey: "barHidden")
         } else {
             preferences.set(true, forKey: "barHidden")
             pending.cancel()
             windowTitle = nil
-            Task { await composer.disconnect() }
+            scheduleDisconnect()
         }
-        connectionIssue = nil
+        if !sessionEnded { connectionIssue = hidden || hostPID == nil ? nil : .noPage }
         recovery.reset()
         updateDetails()
         tick()
@@ -514,7 +534,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         confirmLaunch()
     }
 
-    private func confirmLaunch() {
+    @objc private func confirmLaunch() {
         details.close()
         let running = DesktopLaunch.alreadyRunning
         let alert = NSAlert()

@@ -2,6 +2,7 @@
 #define PULSE_LAUNCH_H
 
 #include "LocalLink.h"
+#include "DesktopPort.h"
 
 #include <sys/types.h>
 

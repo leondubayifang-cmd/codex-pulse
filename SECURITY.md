@@ -7,9 +7,17 @@
 
 ## Optional desktop integration
 
-Pulse works from local logs with no telemetry or cloud sync. It can open the signed production ChatGPT app with a private debugging pipe after explicit confirmation. If the desktop is already running, a one-time request can wait up to two minutes for you to quit it. Pulse never terminates it. Standard desktop launches do not provide this connection.
+The menu reads local logs with no telemetry or cloud sync. Composer display is optional and off on clean installs. Enabling it authorizes automatic reuse of a local desktop connection. The debugging protocol is privileged. Only use builds you trust.
 
-The debugging protocol is privileged. Only use builds you trust. Pulse validates the desktop identity and its own packaged helper, starts a new process with anonymous local descriptors and opens no listening port. It selects main app pages, checks their location again before rendering, reads window title and focus, and uses the packaged Composer.js to display formatted metrics. It neither changes the installed desktop files nor forwards arbitrary commands from other apps.
+### Existing connections
+
+Pulse checks the running desktop's production signature, executable path, user and process start time. It examines the desktop's launch arguments for an explicit debugging port and confirms that the same process owns a loopback listener. Pulse never scans ports, reads a skin utility's configuration or enables a network listener. An existing listener belongs to the desktop. Disabling Pulse does not close that listener or prevent other local software from reaching it.
+
+Discovery uses HTTP on 127.0.0.1 and accepts only matching page WebSocket addresses on the same port. Both connections refuse redirects and use ephemeral sessions without credentials or cookies. The discovery response can contain page metadata. Pulse filters it in memory, excludes detached and overlay pages and rechecks the document location before each display operation. It reads window title and focus to select a conversation and renders formatted metrics using the bundled Composer.js. It does not change the installed desktop files.
+
+### Private connection
+
+With explicit confirmation, Pulse verifies its packaged helper and opens the signed production ChatGPT app with a private debugging pipe. If the desktop is already running, a one-time request can wait up to two minutes for you to quit it. Pulse never terminates it.
 
 A manually opened desktop session can keep one extra instance of the Pulse executable running in the background. It holds the private pipe until the desktop process ends. A local Unix socket in the user's private temporary directory carries bounded, typed messages for window selection, status, label updates and removal. Both peers verify the user and the running code's hash and executable path using the kernel's peer audit token. The local protocol has no operation to launch a desktop, relay scripts, or return raw desktop descriptors. It opens no IP listener and saves no titles or usage payloads to the socket path.
 

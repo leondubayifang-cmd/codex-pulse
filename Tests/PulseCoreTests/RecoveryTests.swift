@@ -3,6 +3,14 @@ import Testing
 import PulseCore
 
 struct RecoveryTests {
+    @Test func retriesSoonWhileTheDesktopListenerIsStartingThenSlowsDown() {
+        var retry = LinkRecovery()
+        let probes = (0...18).filter { retry.shouldProbe(pid: 42, enabled: true, at: Double($0)) }
+        #expect(probes == [0, 2, 6, 16])
+        let newLaunch = retry.shouldProbe(pid: 43, enabled: true, at: 17)
+        #expect(newLaunch)
+    }
+
     @Test func neverCreatesALaunchOrRetriesAnUnmanagedDesktopEveryTick() {
         var retry = LinkRecovery()
         let absent = retry.shouldProbe(pid: nil, enabled: true, at: 1)
