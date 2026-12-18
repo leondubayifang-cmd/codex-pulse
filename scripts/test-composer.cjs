@@ -41,7 +41,7 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     const observers = () => page.evaluate(() => Object.values(window.subscriptions).map(set => set.size));
     const render = value => page.evaluate('(' + update + ')(' + JSON.stringify(value) + ')');
     const gap = () => page.evaluate(() => {
-      const root = document.querySelector("body > section");
+      const root = document.querySelector("body > section, [data-app-action-timeline-scroll] > section");
       const rect = key => root.querySelector('[data-composer-navigation-target="'+key+'"]:not([hidden]):not([aria-hidden="true"])').getBoundingClientRect();
       const left = rect('permissions'), right = rect('reasoning');
       const label = root.querySelector('[data-codex-pulse]');
@@ -51,6 +51,7 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         edit:root.querySelector('[contenteditable]').textContent };
     });
     const before = await gap();
+    let windows;
     if (process.argv.includes("--windows")) {
       const { execFileSync } = require("node:child_process");
       const lines = execFileSync("dotnet", ["run", "--project", "Windows/Pulse.Tests", "--", "--composer-fixture"],
@@ -63,6 +64,7 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         "((location)=>(" + expr + "))(" + JSON.stringify({
           href, origin:"app://-", hash:new URL(href).hash, search:new URL(href).search
         }) + ")");
+      windows = operation => invoke(fx[operation]);
       assert.equal((await invoke(fx.probe)).hidden, false);
       for (const suffix of ["?detached=1", "#initialRoute=%2Favatar-overlay", "#/avatar-overlay"]) {
         assert.equal(await invoke(fx.paint,"app://-/index.html"+suffix), undefined);
@@ -94,6 +96,7 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
       old.updatePulse = () => true;
       old.disposePulse = () => old.remove();
       controls.parentElement.append(old);
+      document[Symbol.for("codex-pulse.composer.v2")] = old;
     });
     assert.equal(await render(metrics), "visible");
     assert.match((await gap()).text, /51\.8/, "retire the previous renderer even if it reports visible");
@@ -184,22 +187,34 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         assert.equal(values.cache,values.base);
         assert.ok(values.spoken.includes(name), "include the grade for assistive technologies");
         assert.ok((await gap()).text.includes(speed));
+        await render({...metrics, state:"estimated", grade, speed});
+        assert.ok((await gap()).text.includes("≈"+speed+" tok/s"), "qualify approximate rates in both themes");
+        const estimated = await inks();
+        assert.equal(estimated.speed,values.speed);
+        assert.equal(estimated.turn,values.base);
+        assert.equal(estimated.cache,values.base);
+        assert.match(estimated.spoken, /估算.*tok\/s/u);
         colors.add(values.speed);
         inside(await gap());
       }
       assert.equal(colors.size,3);
-      for (const reset of [{state:"last"}, {totalMode:true}, {grade:"neutral"}]) {
+      for (const reset of [{state:"average"}, {totalMode:true}, {grade:"neutral"}]) {
         await render({...metrics,grade:"caution",...reset});
         const values = await inks();
         assert.equal(values.speed, values.base, "no performance grade for stale data or total consumption");
         assert.ok(!values.spoken.includes("偏慢"));
       }
     }
-    await render({...metrics, state:"last", speed:"999K", totalMode:true, locked:true});
-    const last = await gap();
-    assert.equal(last.count, 1);
-    assert.match(last.text, /上次.*总.*999K/u);
-    inside(last);
+    await render({...metrics, state:"estimated", language:"en", speed:"20"});
+    assert.match(await label.getAttribute("aria-label"), /Estimated.*20 tok\/s/);
+    await render({...metrics, state:"average", language:"en", speed:"24"});
+    assert.match((await gap()).text, /Avg.*24 tok\/s/);
+    const complete = {...metrics, state:"average", speed:"999K", totalMode:true, locked:true};
+    await render(complete);
+    const average = await gap();
+    assert.equal(average.count, 1);
+    assert.match(average.text, /总.*均速.*999K.*tok\/s/u);
+    inside(average);
     // ResizeObserver can arrive late on a busy runner. Wait for
     // the label to move or collapse, then check all geometry independently.
     async function resize(width) {
@@ -213,15 +228,17 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     await resize(512);
     const small = await gap();
     inside(small);
-    assert.match(small.text, /999K/);
+    assert.match(small.text, /均速.*999K/);
+    await render({...metrics, state:"estimated", speed:"20.5", locked:true, totalMode:true});
+    assert.match((await gap()).text, /≈20\.5.*\/s/, "do not drop the estimated marker at narrow widths");
     await resize(375);
     assert.equal(await label.isVisible(), false);
-    assert.equal(await render({...metrics, state:"last", speed:"999K", totalMode:true, locked:true}), "noSpace");
+    assert.equal(await render(complete), "noSpace");
     assert.ok(!(await gap()).box?.width, 'hide if controls nearly touch');
     await resize(722);
     inside(await gap());
     assert.ok(await label.isVisible(), "recover in place when the original width returns");
-    assert.equal((await gap()).text, last.text);
+    assert.equal((await gap()).text, average.text);
     await page.locator("body > section [data-composer-navigation-target=reasoning]").evaluate(el=>el.remove());
     assert.equal(await render(metrics), "noToolbar");
     assert.equal(await page.locator("[data-codex-pulse]").count(), 0, "never draw without the right anchor");
@@ -284,5 +301,154 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     assert.equal(await label.count(), 0, "layout changes must not renew the 7.5 second expiry");
     assert.deepEqual(await observers(), [0, 0], "release observers on expiry");
     console.log("PASS · inline composer layout, controls, resize, remount, hide and expiry");
+
+    // Fixed 1s paints, like the two native hosts. An existing answer is the
+    // baseline, never a burst of newly generated tokens.
+    const pending = {...metrics, state:"thinking", speed:"等待输出", turnKey:1700000000000};
+    const fallback = {...pending, state:"estimated", speed:"7", grade:"caution"};
+    const answer = `<article data-turn-key="one"><div data-user-message-bubble>q</div>
+      <div data-conversation-role="assistant">
+        <div data-markdown-text-style="assistant-message"><span id="output">initial text</span>
+          <span hidden>hidden</span><span data-tool-call>tool</span><button>copy</button></div>
+      </div></article>`;
+    await page.evaluate(html => document.body.insertAdjacentHTML("afterbegin",html), answer);
+    async function tick(value = pending, addition = "", delay = 1000) {
+      await page.clock.fastForward(delay);
+      if (addition) await page.evaluate(text => document.querySelector("#output").append(text), addition);
+      assert.equal(await render(value), "visible", "no content or counts returned to native host");
+      const row = await gap();
+      inside(row);
+      return row.text;
+    }
+    const latin = "abcd".repeat(20), han = "文".repeat(20);
+    assert.match(await tick(), /等待输出/);
+    assert.match(await tick(pending, latin), /≈20 tok\/s/, "fill a missing sample from growing text");
+    assert.match((await inks()).spoken, /估算.*正常/);
+    assert.match(await tick(fallback, han), /≈20 tok\/s/, "prefer streaming over a log estimate");
+    assert.match(await tick({...metrics, turnKey:pending.turnKey}, latin), /^51\.8 tok\/s/, "prefer measured rates");
+    assert.match(await tick(pending, "文".repeat(50)), /≈30 tok\/s/, "keep sampling through measured rates");
+    assert.match((await inks()).spoken, /流畅/);
+    assert.match(await tick(fallback), /≈7 tok\/s/, "return to the journal when text stops growing");
+    assert.match(await tick(), /等待输出/, "do not replay a stale estimate");
+    assert.match(await tick({...pending, low:22, high:40}, han), /≈20 tok\/s/);
+    assert.match((await inks()).spoken, /偏慢/, "honor calibrated bands");
+    assert.match(await tick({...pending, low:33, high:22}, han.repeat(3), 2200), /≈25 tok\/s/,
+      "weight uneven paints by elapsed time");
+    assert.match((await inks()).spoken, /正常/, "invalid calibrated bands use the defaults");
+    assert.match(await tick({...pending, turnKey:pending.turnKey + 1}, latin), /等待输出/, "reset between turns");
+    assert.match(await tick(pending, han), /等待输出/);
+    assert.match(await tick(pending, han, 4000), /等待输出/, "ignore gaps after reconnect");
+    assert.match(await tick(pending, han.repeat(100)), /等待输出/, "ignore pasted replies");
+    assert.match(await tick(pending, han), /≈20 tok\/s/);
+    await page.evaluate(() => {
+      const node = document.querySelector("[data-conversation-role]");
+      node.replaceWith(node.cloneNode(true));
+    });
+    assert.match(await tick(pending, han), /等待输出/, "a new message starts its own sample");
+    await page.evaluate(() => document.querySelector("#output").parentElement.style.visibility = "hidden");
+    assert.match(await tick(pending, han), /等待输出/, "ignore invisible replies");
+    await page.evaluate(() => document.querySelector("#output").parentElement.style.visibility = "");
+    await page.evaluate(() => document.querySelector("#output").textContent = "visible");
+    assert.match(await tick(pending, han), /等待输出/, "visibility changes cannot fake a burst");
+    assert.match(await tick(pending, han), /≈20 tok\/s/);
+    await page.evaluate(() => document.querySelector("#output").textContent = "new");
+    assert.match(await tick(), /等待输出/, "reset when output shrinks");
+    for (const disable of [{locked:true}, {totalMode:true}, {turnKey:null}, {state:"waiting"}, {state:"error"}]) {
+      assert.match(await tick({...pending, ...disable}, han), /等待输出/);
+      assert.match(await tick(pending, han), /等待输出/, "do not accumulate while sampling is disabled");
+    }
+    assert.match(await tick({...pending, state:"average", speed:"10"}, han), /均速 10 tok\/s/);
+    assert.match(await tick(pending, han), /等待输出/, "no estimate survives completion");
+
+    // Growth anywhere else must never leak into the estimate.
+    await page.evaluate(text => {
+      for (const node of document.querySelectorAll("article [hidden],article [data-tool-call],article button,[data-user-message-bubble]")) {
+        node.append(text);
+      }
+      document.querySelector("body > section [contenteditable]").append(text);
+    }, han);
+    assert.match(await tick(), /等待输出/, "ignore toolbar, draft, user, tool and hidden text");
+    await page.evaluate(() => document.querySelector("article").insertAdjacentHTML("afterend",
+      '<article data-turn-key="two"><div data-conversation-role="user">next</div></article>'));
+    assert.match(await tick(pending, han), /等待输出/);
+    assert.match(await tick(pending, han), /等待输出/, "ignore previous turns");
+    await page.evaluate(() => {
+      document.querySelectorAll("article").forEach(el => el.remove());
+      document.body.insertAdjacentHTML("afterbegin", '<div data-message-author-role="user">q</div>' +
+        '<div data-message-author-role="assistant" id="output">initial</div>');
+    });
+    assert.match(await tick(), /等待输出/);
+    assert.match(await tick(pending, han), /≈20 tok\/s/, "also recognize explicit ChatGPT author roles");
+    await page.evaluate(() => document.querySelector("#output").setAttribute("data-message-author-role","user"));
+    assert.match(await tick(pending, han), /等待输出/);
+    assert.match(await tick(pending, han), /等待输出/, "never estimate user input");
+    await page.evaluate(() => document.querySelector("#output").setAttribute("data-message-author-role","assistant"));
+    assert.match(await tick(), /等待输出/);
+    assert.match(await tick(pending, latin), /≈20 tok\/s/);
+    await page.clock.fastForward(7500);
+    assert.equal(await label.count(),0);
+    assert.deepEqual(await observers(), [0, 0]);
+    assert.match(await tick(pending, han), /等待输出/, "expiry releases stream state");
+
+    // The installed desktop retains other timelines. Role and markdown are
+    // siblings under the same response item in the active transcript.
+    await page.evaluate(() => {
+      document.querySelectorAll("[data-message-author-role]").forEach(el => el.remove());
+      const root = document.querySelector("body > section");
+      root.before(document.createElement("main"));
+      const timeline = root.previousElementSibling;
+      timeline.setAttribute("data-app-action-timeline-scroll","");
+      timeline.innerHTML = `<article data-turn-key="active"><div data-turn-transcript>
+        <div data-local-conversation-user-anchor="true"><div data-user-message-bubble>q</div></div>
+        <div data-history-message-id="one"><div data-response-update-item>
+          <div data-conversation-role="assistant"></div>
+          <div data-markdown-text-style="assistant-message" id="output">baseline</div>
+        </div></div>
+      </div></article>`;
+      const other = timeline.cloneNode(true);
+      other.querySelector("#output").id = "background";
+      timeline.append(root);
+      timeline.after(other);
+    });
+    assert.match(await tick(), /等待输出/);
+    await page.evaluate(text => document.querySelector("#background").append(text), han);
+    assert.match(await tick(), /等待输出/, "never sample a different timeline");
+    assert.match(await tick(pending, han), /≈20 tok\/s/, "bind to the composer's own timeline");
+    await page.evaluate(() => document.querySelector("[data-conversation-role]").dataset.conversationRole = "tool");
+    assert.match(await tick(pending, han), /等待输出/, "never infer an assistant when a conflicting author exists");
+    await page.evaluate(() => document.querySelector("[data-conversation-role]").remove());
+    assert.match(await tick(pending, han), /等待输出/);
+    assert.match(await tick(pending, han), /≈20 tok\/s/, "support active assistant markdown before the author sibling mounts");
+    // A short reply can end before the next one-second native paint.
+    assert.match(await tick(), /等待输出/);
+    await page.evaluate(() => document.querySelector("#output").append("文".repeat(10)));
+    await page.clock.runFor(500);
+    assert.match((await gap()).text, /≈20 tok\/s/, "show growth halfway between native paints");
+    assert.match(await tick(pending, "", 500), /≈20 tok\/s/, "avoid flashing back to waiting between chunks");
+    assert.match(await tick(), /等待输出/, "expire an idle mid-paint sample");
+    await page.evaluate(() => document.querySelector("#output").append("文".repeat(10)));
+    await render({...pending, state:"average", speed:"16"});
+    await page.clock.runFor(550);
+    assert.match((await gap()).text, /均速 16 tok\/s/, "a pending half-second update cannot overwrite a finished turn");
+    await render(pending);
+    await page.evaluate(() => document.querySelector("#output").append("文".repeat(10)));
+    await render(null);
+    await page.clock.runFor(600);
+    assert.equal(await label.count(), 0, "a pending sample cannot remount after disconnect");
+    assert.deepEqual(await observers(), [0, 0]);
+    if (windows) {
+      await windows("remove");
+      assert.equal(await windows("thinking"), "visible");
+      assert.match((await gap()).text, /等待输出/);
+      await page.clock.fastForward(1000);
+      await page.evaluate(text => document.querySelector("#output").append(text), latin);
+      assert.equal(await windows("thinking"), "visible");
+      assert.match((await gap()).text, /≈20 tok\/s/, "Windows passes the active-turn key");
+      assert.equal(await windows("average"), "visible");
+      assert.match((await gap()).text, /均速 20 tok\/s/);
+    }
+    await render(null);
+    assert.deepEqual(await observers(), [0, 0]);
+    console.log("PASS · in-page streaming, precedence, reset, privacy boundaries and fallback");
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode = 1; });

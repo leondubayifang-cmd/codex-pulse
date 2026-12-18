@@ -105,19 +105,28 @@ struct UsageDetails: View {
     }
 
     private var speed: MenuSpeed {
-        MenuSpeed(snapshot, totalMode: totalMode, speedGrade: speedGrade)
+        MenuSpeed(snapshot, totalMode: totalMode, speedGrade: speedGrade, thresholds: performance.daily.thresholds)
     }
 
     private var speedTitle: String {
-        if speed.kind == .lastAverage && !isShowingDetails {
-            return totalMode ? pulseText("上次总速", "Last total") : pulseText("上次输出", "Last output")
+        if !isShowingDetails {
+            if speed.kind == .turnAverage {
+                return totalMode ? pulseText("本轮总均速", "Avg total") : pulseText("本轮均速", "Turn avg")
+            }
+            if speed.kind == .waiting, snapshot.activeTurnStart != nil {
+                return pulseText("等待输出", "Awaiting output")
+            }
         }
         return totalMode ? pulseText("总消耗速度", "Total rate") : pulseText("输出速度", "Output speed")
     }
 
     private var speedStatus: String {
-        if speed.kind == .waiting { return pulseText("采样中", "Sampling") }
-        if speed.kind == .lastAverage { return pulseText("上次", "Last") }
+        if speed.kind == .waiting {
+            if snapshot.turnEnded { return pulseText("暂无均速", "No average") }
+            return snapshot.activeTurnStart != nil ? pulseText("等待输出", "Awaiting output") : pulseText("采样中", "Sampling")
+        }
+        if speed.kind == .turnAverage { return pulseText("本轮均速", "Turn avg") }
+        if speed.kind == .estimated { return pulseText("区间估算", "Estimate") }
         if totalMode { return pulseText("实时", "Live") }
         if speed.grade != .neutral && performance.daily.thresholds.grade(speed.rate) != speed.grade {
             return pulseText("确认中", "Checking")
@@ -140,10 +149,11 @@ struct UsageDetails: View {
                                 pulseText("偏低", "Low"), warm ? pulseText("预热中", "Warm-up") : pulseText("采样中", "Sampling"))
     }
     private var speedText: String {
+        let prefix = speed.kind == .estimated ? "≈" : ""
         if let rate = speed.rate, rate >= 10_000, let tokens = Int(exactly: rate.rounded(.down)) {
-            return Self.compactTokens(tokens)
+            return prefix + Self.compactTokens(tokens)
         }
-        return Self.reading(speed.rate)
+        return prefix + Self.reading(speed.rate)
     }
 
     private func overview(now: Date) -> some View {
@@ -256,7 +266,7 @@ struct UsageDetails: View {
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 9) {
                             CardNumber(text: speedText, unit: "tok/s", size: 30, ink: ink(speed.grade))
-                            if speed.kind != .waiting {
+                            if speed.kind != .waiting || snapshot.activeTurnStart != nil {
                                 Text(verbatim: speedStatus).font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(ink(speed.grade))
                             }
@@ -295,8 +305,8 @@ struct UsageDetails: View {
                 bandRow(.caution, pulseText("偏慢", "Slow"), "< \(low) tok/s")
                 bandRow(.normal, pulseText("正常", "Normal"), pulseText("\(low) 至不足 \(high) tok/s", "\(low) to <\(high) tok/s"))
                 bandRow(.good, pulseText("较快", "Fast"), "≥ \(high) tok/s")
-                Text(pulseText("分档参考过去 7 天的速度。连续 3 次采样落在新档位才会变色。",
-                               "Bands use the prior week. Color changes after three consecutive readings in a new band."))
+                Text(pulseText("实测速率按近 7 天分档，连续 3 次才换色。≈ 表示估算，输入栏还会参考回复文字的增长速度。",
+                               "Measured colors use the prior week and change after three readings. ≈ marks an estimate. The composer can also use visible reply growth."))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             if let time = snapshot.lastRateAt {

@@ -171,8 +171,7 @@ internal partial class TrayPanel : Window
 
         var (speedStatus, grade) = TrayLabels.Speed(reading);
         SpeedStatus.Text = speedStatus;
-        SpeedValue.Text = reading.Speed;
-        SpeedUnit.Text = reading.State is "live" or "last" ? " tok/s" : "";
+        (SpeedValue.Text, SpeedUnit.Text) = TrayLabels.Rate(reading);
         TurnValue.Text = reading.Turn;
         TurnUnit.Text = reading.Turn == "—" ? "" : " tok";
         TurnStatus.Text = TrayLabels.Turn(reading);

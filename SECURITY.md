@@ -5,6 +5,10 @@
 - Local Codex journals can contain prompts, responses, file paths and tool output. Pulse processes them locally for usage events, timing, model and reasoning settings, session metadata and limits.
 - Session titles come from `session_index.jsonl` and may be visible in the menu. The app reads `config.toml` for appearance. Preferences such as a pinned session ID and a Pulse-only appearance override are stored in macOS user defaults.
 
+### Inline speed estimation on both platforms
+
+While the composer is enabled, a unique active session match can supply a numeric turn start time and speed thresholds to the renderer. In output mode the page can locally count characters in the latest recognized assistant reply. It excludes editable fields, user messages, hidden elements and recognized tool controls. The estimator keeps a weak reference to the reply node, timing and numeric samples in memory. It does not copy reply text into the label, send it to the native app, write it to disk or upload it. Disabling the composer removes this sampler along with the readout. The native menu, tray, usage totals, cache and historical comparisons do not use page estimates.
+
 ## Windows preview
 
 Run the Windows build only if you trust it to reuse a local desktop connection. The tray reads local uncompressed usage journals and the session index. The inline option is on by default. Disable it in the tray to remove the label and stop discovery. Windows checks the signed Store package identity, current user, session, executable, process creation time and loopback listener ownership. A local WMI query reads the verified process's launch arguments. For an explicitly requested dynamic port, Pulse checks the first line of a fresh local Chromium port file. No credentials or session titles are sent to the renderer. The Windows app does not start the desktop, edit its shortcuts or enable debugging.

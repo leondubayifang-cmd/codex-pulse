@@ -186,7 +186,7 @@ struct PerformanceTests {
         #expect(poll(&meter, 15, at: 11) == .caution)
     }
 
-    @Test(arguments: [RateKind.waiting, .lastAverage])
+    @Test(arguments: [RateKind.waiting, .turnAverage, .estimated])
     func nonLiveReadingClearsAPendingSpeedChange(kind: RateKind) {
         var meter = SpeedStabilizer()
         #expect(poll(&meter, 36, at: 1) == .good)

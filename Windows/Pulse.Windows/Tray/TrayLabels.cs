@@ -26,7 +26,8 @@ internal static class TrayLabels
 
     public static (string Status, string Grade) Speed(Reading reading) => reading.State switch
     {
-        "last" => ("上次", "neutral"),
+        "estimated" => ("区间估算", reading.Grade),
+        "average" => ("本轮均速", "neutral"),
         "live" => (reading.Grade switch
         {
             "caution" => "偏慢", "normal" => "正常", "good" => "较快", _ => "实时"
@@ -45,16 +46,19 @@ internal static class TrayLabels
         _ => reading.Cache == "—" ? "" : "预热中"
     };
 
+    public static (string Value, string Unit) Rate(Reading reading) => reading.State switch
+    {
+        "estimated" => ("≈" + reading.Speed, " tok/s"),
+        "live" or "average" => (reading.Speed, " tok/s"),
+        _ => (reading.Speed, "")
+    };
+
     // Keep the session name out of the shell tooltip, even while Pulse is open.
     public static string Hint(Reading reading, LinkState state)
     {
-        var rate = reading.State switch
-        {
-            "live" => reading.Speed + " tok/s",
-            "last" => "上次 " + reading.Speed + " tok/s",
-            _ => reading.Speed
-        };
-        var hint = $"Codex Pulse · {rate}\n{Link(state)}";
+        var (value, unit) = Rate(reading);
+        var prefix = reading.State == "average" ? "本轮均速 " : "";
+        var hint = $"Codex Pulse · {prefix}{value}{unit}\n{Link(state)}";
         return hint.Length <= 63 ? hint : "Codex Pulse · " + Link(state);
     }
 }

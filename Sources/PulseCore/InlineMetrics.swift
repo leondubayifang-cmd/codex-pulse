@@ -10,11 +10,28 @@ public struct InlineMetrics: Codable, Equatable, Sendable {
     public let totalMode: Bool
     public let locked: Bool
 
+    // Numeric lifecycle data only. No titles, session IDs or reply contents.
+    public let turnKey: Int64?
+    public let low: Double?
+    public let high: Double?
+
     public init(snapshot: MeterSnapshot, totalMode: Bool, hasSession: Bool, failed: Bool, locked: Bool,
-                speedGrade: PulseGrade? = nil, language: PulseLanguage = .chinese) {
+                speedGrade: PulseGrade? = nil, language: PulseLanguage = .chinese,
+                source: SessionSelectionSource = .none, thresholds: SpeedThresholds = SpeedThresholds()) {
         self.language = language
         self.totalMode = totalMode
         self.locked = locked
+        if hasSession, !failed, !locked, !totalMode, source == .window,
+           let start = snapshot.activeTurnStart, !snapshot.turnEnded,
+           let key = Int64(exactly: (start.timeIntervalSince1970 * 1_000).rounded()), key > 0 {
+            turnKey = key
+            low = thresholds.low
+            high = thresholds.high
+        } else {
+            turnKey = nil
+            low = nil
+            high = nil
+        }
 
         guard hasSession, !failed else {
             grade = .neutral
@@ -25,22 +42,24 @@ public struct InlineMetrics: Codable, Equatable, Sendable {
             return
         }
 
-        let rate = totalMode ? snapshot.totalRate : snapshot.outputRate
-        if snapshot.rateKind != .waiting, let rate, rate.isFinite, rate >= 0 {
-            grade = !totalMode && snapshot.rateKind == .recent
-                ? (speedGrade ?? SpeedThresholds().grade(rate)) : .neutral
-            // Never round 17.99 or 29.99 up into a faster visible band.
-            if snapshot.rateKind == .recent, !totalMode, (10..<100).contains(rate) {
+        let reading = MenuSpeed(snapshot, totalMode: totalMode, speedGrade: speedGrade, thresholds: thresholds)
+        grade = reading.grade
+        if let rate = reading.rate {
+            let average = reading.kind == .turnAverage
+            // Never round a colored estimate into the next visible band.
+            if !average, !totalMode, (10..<100).contains(rate) {
                 speed = rate.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .down)
                     .locale(Locale(identifier: "en_US_POSIX")))
             } else {
                 speed = Self.compact(rate)
             }
-            state = snapshot.rateKind == .recent ? "live" : "last"
+            state = average ? "average" : (reading.kind == .estimated ? "estimated" : "live")
+        } else if snapshot.activeTurnStart != nil {
+            state = "thinking"
+            speed = language.text("等待输出", "Waiting for output")
         } else {
-            grade = .neutral
-            speed = language.text("采样中", "Sampling")
             state = "waiting"
+            speed = snapshot.turnEnded ? "—" : language.text("采样中", "Sampling")
         }
 
         turn = snapshot.turnTotal.map { Self.compact(Double($0)) } ?? "—"

@@ -15,6 +15,7 @@ With Node 22+, Google Chrome and the repository's npm dependencies installed, ru
 
 - Verify the executable version and launch on a clean Windows 11 x64 account. Check both launch orders, with and without a compatible connection. With no endpoint, the tray should show a waiting state and continue to refresh.
 - Use a supported, already authorized desktop connection. Confirm the label appears once between permissions and model, speed alone is graded, drafts and actions are untouched, and narrow layouts hide secondary values. Test both desktop appearances, multiple windows, a real page reload and 100–200% display scaling.
+- With a uniquely matched active test session, check a long reply with sparse usage updates. The composer can show ≈ when assistant output grows. Pause and switch sessions to check that the estimate expires and never carries over. Confirm the tray stays log-based, and completion replaces the estimate with a neutral turn average when enough data is available.
 - Check sleep, unlock, desktop updates, independent Pulse restarts and lost listeners. Reconnection must verify the new endpoint. Multiple Pulse instances must not duplicate the tray or label.
 - Disable inline display during an update. Confirm the label is removed, the tray still works, and an abrupt exit leaves no permanent label. Verify login startup only after opting in, then turn it off and exit.
 - Keep test data local. Never include real journals, account details or command lines in reports.

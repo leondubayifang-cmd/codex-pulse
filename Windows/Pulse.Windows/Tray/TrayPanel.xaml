@@ -120,7 +120,7 @@
                     <TextBlock x:Name="Heading" Margin="6,0" FontWeight="SemiBold" FontSize="14"/>
                 </DockPanel>
 
-                <Border x:Name="SpeedCard" Grid.Row="1" Style="{StaticResource Card}" ToolTip="最近采样期间每秒生成的输出 token 数">
+                <Border x:Name="SpeedCard" Grid.Row="1" Style="{StaticResource Card}" ToolTip="托盘按本地日志计算输出速度。输入栏还可按回复增长估算速度。">
                     <Grid>
                         <TextBlock Text="输出速度" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
                         <TextBlock x:Name="SpeedStatus" HorizontalAlignment="Right" VerticalAlignment="Top" FontWeight="SemiBold"/>

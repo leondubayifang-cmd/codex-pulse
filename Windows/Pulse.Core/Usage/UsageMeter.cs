@@ -60,9 +60,9 @@ internal sealed class UsageMeter
     Counters? counts;
     (DateTimeOffset At, long Output)? anchor;
     DateTimeOffset latest;
-    DateTimeOffset? start, gradedAt;
-    long? baseline, turn;
-    bool ended;
+    DateTimeOffset? start, finished, gradedAt;
+    Counters? baseline;
+    long? turn, turnOutput;
     string? turnId;
     int turnNumber;
     string confirmed = "neutral", pending = "";
@@ -80,20 +80,20 @@ internal sealed class UsageMeter
             start = row.Time;
             turnNumber++;
             turnId = row.Id;
-            baseline = counts?.Total;
-            turn = null;
-            ended = false;
+            baseline = counts;
+            turn = turnOutput = null;
+            finished = null;
             intervals.Clear();
             anchor = counts is { } previous ? (row.Time, previous.Output) : null;
         }
+        else if (row.Id != null && turnId != null && row.Id != turnId) return;
         else if (row.Usage is { } next)
         {
             Count(row.Time, next, row.First);
         }
         else
         {
-            if (row.Id != null && turnId != null && row.Id != turnId) return;
-            ended = true;
+            finished ??= row.Time;
         }
         latest = row.Time;
     }
@@ -102,11 +102,15 @@ internal sealed class UsageMeter
     {
         var previous = counts;
         counts = next;
+        // Late usage may provide the next turn's baseline, but cannot
+        // change a completed turn's rate or its end time.
+        if (finished.HasValue) return;
         if (previous is { } old)
         {
             if (next.Total < old.Total || next.Output < old.Output)
             {
-                turn = baseline = null;
+                turn = turnOutput = null;
+                baseline = null;
                 intervals.Clear();
                 anchor = (time, next.Output);
                 return;
@@ -116,10 +120,11 @@ internal sealed class UsageMeter
         }
         else if (first && start is { } began)
         {
-            baseline = 0;
+            baseline = new Counters(0, 0, 0, 0);
             anchor = (began, 0);
         }
-        if (!ended) turn = next.Total - baseline;
+        turn = next.Total - baseline?.Total;
+        turnOutput = next.Output - baseline?.Output;
         if (anchor is { } from)
         {
             var duration = (time - from.At).TotalSeconds;
@@ -132,27 +137,23 @@ internal sealed class UsageMeter
 
     public Reading Snapshot(DateTimeOffset now, string title)
     {
-        var state = "waiting";
-        var speed = "采样中";
+        bool active = start.HasValue && !finished.HasValue;
+        var state = active ? "thinking" : "waiting";
+        var speed = active ? "等待输出" : finished.HasValue ? "—" : "采样中";
         var grade = "neutral";
-        if (intervals.Count > 0)
+        if (finished is { } end && start is { } began && turnOutput is > 0 && (end - began).TotalSeconds >= 0.5)
         {
-            var last = intervals[^1];
-            int first = intervals.FindLastIndex(i => i.Seconds > 12) + 1;
-            bool live = !ended && (now - last.End).TotalSeconds is >= 0 and <= 8 && intervals.Count - first >= 2;
-            if (!live) first = intervals.Count - 1;
-            double seconds = 0, output = 0;
-            for (int i = first; i < intervals.Count; i++)
-            {
-                seconds += intervals[i].Seconds;
-                output += intervals[i].Output;
-            }
-            var rate = output / seconds;
-            speed = live && rate is >= 10 and < 100
+            state = "average";
+            speed = Compact(turnOutput.Value / (end - began).TotalSeconds);
+        }
+        else if (RecentRate(now) is { } recent)
+        {
+            var (rate, live) = recent;
+            speed = rate is >= 10 and < 100
                 ? (Math.Floor(rate * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture)
                 : Compact(rate);
-            state = live ? "live" : "last";
-            if (live) grade = Stabilize(rate, last.End);
+            state = live ? "live" : "estimated";
+            grade = live ? Stabilize(rate, intervals[^1].End) : Grade(rate);
         }
         if (state != "live") pendingCount = 0;
         double? cache = counts?.CachePercent;
@@ -163,14 +164,35 @@ internal sealed class UsageMeter
         };
         return new(speed, turn is { } tokens ? Compact(tokens) : "—",
             cache is { } hit ? Math.Round(hit).ToString(CultureInfo.InvariantCulture) + "%" : "—",
-            grade, state, title, turnGrade, cacheGrade);
+            grade, state, title, turnGrade, cacheGrade, active ? start?.ToUnixTimeMilliseconds() : null);
     }
+
+    (double Rate, bool Live)? RecentRate(DateTimeOffset now)
+    {
+        if (finished.HasValue || intervals.Count == 0) return null;
+        var last = intervals[^1];
+        double age = (now - last.End).TotalSeconds;
+        if (last.Output == 0 || last.Seconds > 30 || age is < 0 or > 12) return null;
+        int first = intervals.FindLastIndex(i => i.Seconds > 12) + 1;
+        if (age > 8 || intervals.Count - first < 2)
+            return start.HasValue ? (last.Output / last.Seconds, false) : null;
+
+        double seconds = 0, output = 0;
+        for (int i = first; i < intervals.Count; i++)
+        {
+            seconds += intervals[i].Seconds;
+            output += intervals[i].Output;
+        }
+        return (output / seconds, true);
+    }
+
+    static string Grade(double rate) => rate switch { < 18 => "caution", < 30 => "normal", _ => "good" };
 
     string Stabilize(double rate, DateTimeOffset end)
     {
         if (end <= gradedAt) return confirmed;
         gradedAt = end;
-        string proposed = rate switch { < 18 => "caution", < 30 => "normal", _ => "good" };
+        string proposed = Grade(rate);
         pendingCount = pending == proposed ? pendingCount + 1 : 1;
         pending = proposed;
         if (confirmed == "neutral" || confirmed == proposed || pendingCount >= 3)

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RateKind: Sendable, Equatable {
-    case waiting, recent, lastAverage
+    case waiting, recent, estimated, turnAverage
 }
 
 public enum TurnReadingState: Sendable, Equatable {
@@ -38,13 +38,16 @@ public struct MeterSnapshot: Sendable, Equatable {
     public let history: [RateSample]
     public let lastRateAt: Date?
     public let turnState: TurnReadingState
+    public let activeTurnStart: Date?
+    public let turnEnded: Bool
 
     public init(total: Int? = nil, cachePercent: Double? = nil, outputRate: Double? = nil,
                 totalRate: Double? = nil, rateKind: RateKind = .waiting,
                 turnTotal: Int? = nil, turnInput: Int? = nil, turnOutput: Int? = nil,
                 turnUncachedInput: Int? = nil, firstTokenSeconds: Double? = nil,
                 contextPercent: Double? = nil, history: [RateSample] = [], lastRateAt: Date? = nil,
-                turnState: TurnReadingState = .waiting) {
+                turnState: TurnReadingState = .waiting, activeTurnStart: Date? = nil,
+                turnEnded: Bool = false) {
         self.total = total
         self.cachePercent = cachePercent
         self.outputRate = outputRate
@@ -59,6 +62,8 @@ public struct MeterSnapshot: Sendable, Equatable {
         self.history = history
         self.lastRateAt = lastRateAt
         self.turnState = turnState
+        self.activeTurnStart = activeTurnStart
+        self.turnEnded = turnEnded
     }
 }
 
@@ -132,11 +137,13 @@ public struct UsageMeter: Sendable {
     private var turnLast: Counters?
     private var firstTokenSeconds: Double?
     private var contextPercent: Double?
-    private var ended = false
+    private var turnEnd: Date?
     private var anchor: Sample?
     private var intervals: [Interval] = []
     private var history: [RateSample] = []
     private var turnState: TurnReadingState = .waiting
+    private static let minimumDuration: TimeInterval = 0.5
+    private static let maximumInterval: TimeInterval = 30
     private static let historyDuration: TimeInterval = 120
     private var latestEvent: Date?
 
@@ -161,12 +168,14 @@ public struct UsageMeter: Sendable {
             turnState = .waiting
             firstTokenSeconds = nil
             contextPercent = nil
-            ended = false
+            turnEnd = nil
             intervals.removeAll(keepingCapacity: true)
             anchor = counts.map { Sample(time: date, total: $0.total_tokens, output: $0.output_tokens) }
         case "task_complete", "turn_completed", "turn_aborted":
             if let id = record.payload.turn_id, let turnID, id != turnID { return }
-            ended = true
+            // Both completion markers can occur. Keep the first duration, while
+            // still allowing a later task_complete to supply first-token latency.
+            if turnEnd == nil { turnEnd = date }
             if turnState == .waiting {
                 turnState = turnStart == nil ? .missingBaseline : .finishedWithoutUsage
             }
@@ -175,6 +184,7 @@ public struct UsageMeter: Sendable {
                 firstTokenSeconds = milliseconds / 1000
             }
         case "token_count":
+            if let id = record.payload.turn_id, let turnID, id != turnID { return }
             guard let info = record.payload.info else { return }
             contextPercent = info.contextPercent
             if let next = info.total_token_usage, next.valid {
@@ -196,6 +206,9 @@ public struct UsageMeter: Sendable {
     private mutating func update(_ next: Counters, last: UsageRecord.Payload.Info.Last?, at date: Date) {
         let previous = counts
         counts = next
+        // Late counters establish the next turn's baseline. A completed turn's
+        // totals and timing must remain fixed even if the counters roll over.
+        guard turnEnd == nil else { return }
         let observation = Sample(time: date, total: next.total_tokens, output: next.output_tokens)
 
         // A token_count can repeat verbatim after context/limit updates. Moving the
@@ -209,8 +222,9 @@ public struct UsageMeter: Sendable {
             return
         }
         let sameReading = previous?.total_tokens == next.total_tokens && previous?.output_tokens == next.output_tokens
-        if turnStart == nil { turnState = .missingBaseline }
-        if !ended, turnStart != nil {
+        if turnStart == nil {
+            turnState = .missingBaseline
+        } else {
             if previous == nil, last?.total_tokens == next.total_tokens, last?.output_tokens == next.output_tokens {
                 turnBaseline = .zero
             }
@@ -239,13 +253,13 @@ public struct UsageMeter: Sendable {
         }
         // Replayed history sometimes shares one append timestamp across many records.
         // Collect sub-second changes until an interval has a meaningful denominator.
-        guard date.timeIntervalSince(start.time) >= 0.5 else { return }
+        guard date.timeIntervalSince(start.time) >= Self.minimumDuration else { return }
 
         let interval = Interval(start: start.time, end: date,
                                 total: next.total_tokens - start.total, output: next.output_tokens - start.output)
         intervals.append(interval)
         if intervals.count > 3 { intervals.removeFirst() }
-        if !ended && interval.duration <= 30 {
+        if interval.duration <= Self.maximumInterval {
             history.removeAll { $0.end <= date.addingTimeInterval(-Self.historyDuration) }
             history.append(RateSample(start: interval.start, end: interval.end,
                                       outputRate: Double(interval.output) / interval.duration,
@@ -256,18 +270,30 @@ public struct UsageMeter: Sendable {
         anchor = observation
     }
 
-    private func rates(at now: Date) -> (output: Double?, total: Double?, kind: RateKind) {
-        guard let last = intervals.last else { return (nil, nil, .waiting) }
-        // Show a rolling estimate only after multiple adjacent, closely spaced
-        // observations. As soon as the data is stale, show the last measured interval.
+    private func rates(at now: Date, turnOutput: Int?, turnTotal: Int?)
+        -> (output: Double?, total: Double?, kind: RateKind) {
+        if let turnEnd {
+            guard let turnStart, let turnOutput, turnOutput > 0, let turnTotal else { return (nil, nil, .waiting) }
+            let duration = turnEnd.timeIntervalSince(turnStart)
+            guard duration >= Self.minimumDuration else { return (nil, nil, .waiting) }
+            return (Double(turnOutput) / duration, Double(turnTotal) / duration, .turnAverage)
+        }
+        guard let last = intervals.last, last.output > 0, last.duration <= Self.maximumInterval else {
+            return (nil, nil, .waiting)
+        }
         let age = now.timeIntervalSince(last.end)
-        let recent = Array(intervals.reversed().prefix { $0.duration <= 12 })
-        let live = !ended && (0...8).contains(age) && recent.count >= 2
-        let used = live ? recent : [last]
-        let duration = used.reduce(0) { $0 + $1.duration }
-        let output = used.reduce(0.0) { $0 + Double($1.output) }
-        let total = used.reduce(0.0) { $0 + Double($1.total) }
-        return (output / duration, total / duration, live ? .recent : .lastAverage)
+        guard (0...12).contains(age) else { return (nil, nil, .waiting) }
+        let recent = intervals.reversed().prefix { $0.duration <= 12 }
+        guard age <= 8, recent.count >= 2 else {
+            // A single fresh interval can bridge sparse updates, but it must
+            // never enter the performance journal as a live rolling sample.
+            guard turnStart != nil else { return (nil, nil, .waiting) }
+            return (Double(last.output) / last.duration, Double(last.total) / last.duration, .estimated)
+        }
+        let duration = recent.reduce(0) { $0 + $1.duration }
+        let output = recent.reduce(0.0) { $0 + Double($1.output) }
+        let total = recent.reduce(0.0) { $0 + Double($1.total) }
+        return (output / duration, total / duration, .recent)
     }
 
     public func snapshot(at now: Date) -> MeterSnapshot {
@@ -279,7 +305,7 @@ public struct UsageMeter: Sendable {
         let output = delta(turnLast?.output_tokens, from: turnBaseline?.output_tokens)
         let input = delta(turnLast?.input_tokens, from: turnBaseline?.input_tokens)
         let cache = delta(turnLast?.cached_input_tokens, from: turnBaseline?.cached_input_tokens)
-        let rates = rates(at: now)
+        let rates = rates(at: now, turnOutput: output, turnTotal: total)
         let cutoff = now.addingTimeInterval(-Self.historyDuration)
         let visibleHistory = history.filter { $0.end > cutoff && $0.end <= now }
         return MeterSnapshot(total: counts?.total_tokens, cachePercent: counts?.cachePercent,
@@ -287,6 +313,7 @@ public struct UsageMeter: Sendable {
                              turnTotal: total, turnInput: input, turnOutput: output,
                              turnUncachedInput: delta(input, from: cache),
                              firstTokenSeconds: firstTokenSeconds, contextPercent: contextPercent,
-                             history: visibleHistory, lastRateAt: intervals.last?.end, turnState: turnState)
+                             history: visibleHistory, lastRateAt: intervals.last?.end, turnState: turnState,
+                             activeTurnStart: turnEnd == nil ? turnStart : nil, turnEnded: turnEnd != nil)
     }
 }

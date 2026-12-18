@@ -315,7 +315,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 }
                 let metrics = InlineMetrics(snapshot: result.snapshot, totalMode: totalMode,
                                             hasSession: result.selected != nil, failed: result.errorMessage != nil,
-                                            locked: lock != nil, speedGrade: speedGrade, language: .current)
+                                            locked: lock != nil, speedGrade: speedGrade, language: .current,
+                                            source: result.selectionSource, thresholds: performance.daily.thresholds)
                 let issue = await composer.render(metrics)
                 await recordIssue(issue, for: pid)
             }

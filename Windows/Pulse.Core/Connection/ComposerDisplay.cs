@@ -48,7 +48,7 @@ internal static class ComposerDisplay
         // Deliberate allow-list. The local session name never leaves the tray.
         string payload = JsonSerializer.Serialize(new {
             speed = r.Speed, turn = r.Turn, cache = r.Cache, grade = r.Grade,
-            state = r.State, language = "zh", totalMode = false, locked = false
+            state = r.State, turnKey = r.TurnKey, language = "zh", totalMode = false, locked = false
         });
         return Checked($"({Renderer}\n)({payload})");
     }

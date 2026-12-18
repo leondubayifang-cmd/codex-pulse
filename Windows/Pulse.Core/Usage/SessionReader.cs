@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Pulse.Core;
 
 public sealed record Reading(string Speed, string Turn, string Cache, string Grade, string State,
-    string Session = "", string TurnGrade = "neutral", string CacheGrade = "neutral");
+    string Session = "", string TurnGrade = "neutral", string CacheGrade = "neutral", long? TurnKey = null);
 
 /// <summary>Single-consumer reader for a local Codex home. No login files or network requests.</summary>
 public sealed class SessionReader(string home)
@@ -42,7 +42,11 @@ public sealed class SessionReader(string home)
                 if (tail?.Path != selected.Key) tail = new(selected.Key);
                 string id = selected.Value.Id;
                 var reading = tail.Poll(id, titles.GetValueOrDefault(id, "本地会话"), now);
-                if (reading != null) return reading;
+                // A recent or ambiguously named log is useful for counters,
+                // but cannot identify the assistant output in this window.
+                if (reading != null)
+                    return string.Equals(id, target, StringComparison.OrdinalIgnoreCase)
+                        ? reading : reading with { TurnKey = null };
             }
             if (selected.Key != null) journals.Remove(selected.Key);
         }

@@ -13,10 +13,10 @@ struct MenuReadingsTests {
         #expect(total.grade == .neutral)
     }
 
-    @Test func previousAndMissingReadingsDoNotAppearLive() {
-        let previous = MeterSnapshot(outputRate: 51, rateKind: .lastAverage)
+    @Test func averagesAndMissingReadingsDoNotAppearLive() {
+        let previous = MeterSnapshot(outputRate: 51, rateKind: .turnAverage)
         let last = MenuSpeed(previous, totalMode: false, speedGrade: .good)
-        #expect(last.kind == .lastAverage)
+        #expect(last.kind == .turnAverage)
         #expect(last.rate == 51)
         #expect(last.grade == .neutral)
         for sample in [MeterSnapshot(outputRate: 4, rateKind: .waiting),
@@ -27,6 +27,17 @@ struct MenuReadingsTests {
             #expect(speed.kind == .waiting)
             #expect(speed.grade == .neutral)
         }
+    }
+
+    @Test func intervalEstimateUsesItsOwnGradeAndKeepsTotalNeutral() {
+        let snapshot = MeterSnapshot(outputRate: 31.5, totalRate: 250, rateKind: .estimated)
+        let output = MenuSpeed(snapshot, totalMode: false, speedGrade: .normal)
+        #expect(output.kind == .estimated)
+        #expect(output.grade == .good)
+        #expect(output.rate == 31.5)
+        let total = MenuSpeed(snapshot, totalMode: true, speedGrade: .good)
+        #expect(total.grade == .neutral)
+        #expect(total.rate == 250)
     }
 
     @Test func todayCardKeepsSampleRulesSeparate() {

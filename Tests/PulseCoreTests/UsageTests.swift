@@ -42,19 +42,115 @@ private func usage(_ seconds: Int, _ output: Int, _ total: Int, _ cached: Int = 
     // Two adjacent five-second samples, reported as a time-weighted average.
     #expect(result.outputRate == 15)
     #expect(result.totalRate == 100)
-    #expect(meter.snapshot(at: at(40)).rateKind == .lastAverage)
-    #expect(meter.snapshot(at: at(40)).outputRate == 10)
+    #expect(meter.snapshot(at: at(18)).rateKind == .recent)
+    #expect(meter.snapshot(at: at(19)).rateKind == .estimated)
+    #expect(meter.snapshot(at: at(19)).outputRate == 10)
+    #expect(meter.snapshot(at: at(22)).outputRate == 10)
+    #expect(meter.snapshot(at: at(23)).rateKind == .waiting)
+    #expect(meter.snapshot(at: at(23)).outputRate == nil)
 }
 
-@Test func sparseCallsOnlyReportLastSampleAverage() {
+@Test func sparseCallsExpireInsteadOfPresentingAnOldInterval() {
     var meter = UsageMeter()
     meter.ingest(event(0, "task_started"))
-    meter.ingest(usage(25, 100, 500, 20, first: true))
-    #expect(meter.snapshot(at: at(25)).rateKind == .lastAverage)
-    #expect(meter.snapshot(at: at(25)).outputRate == 4)
-    meter.ingest(usage(60, 170, 850))
-    #expect(meter.snapshot(at: at(60)).rateKind == .lastAverage)
-    #expect(meter.snapshot(at: at(60)).outputRate == 2)
+    meter.ingest(usage(30, 120, 600, 20, first: true))
+    #expect(meter.snapshot(at: at(29)).outputRate == nil)
+    #expect(meter.snapshot(at: at(30)).rateKind == .estimated)
+    #expect(meter.snapshot(at: at(30)).outputRate == 4)
+    #expect(meter.snapshot(at: at(42)).totalRate == 20)
+    #expect(meter.snapshot(at: at(43)).totalRate == nil)
+    meter.ingest(usage(61, 182, 910))
+    #expect(meter.snapshot(at: at(61)).rateKind == .waiting)
+    #expect(meter.snapshot(at: at(61)).outputRate == nil)
+    meter.ingest(usage(65, 202, 950))
+    #expect(meter.snapshot(at: at(65)).rateKind == .estimated)
+    #expect(meter.snapshot(at: at(65)).outputRate == 5)
+}
+
+@Test func streamEligibilityFollowsOnlyTheCurrentOpenTurn() {
+    var meter = UsageMeter()
+    meter.ingest(usage(0, 50, 100))
+    meter.ingest(usage(1, 75, 150))
+    #expect(meter.snapshot(at: at(1)).activeTurnStart == nil)
+    #expect(meter.snapshot(at: at(1)).rateKind == .waiting)
+    meter.ingest(event(2, "turn_started", fields: ["turn_id": "b"]))
+    meter.ingest(event(3, "task_complete", fields: ["turn_id": "a"]))
+    meter.ingest(event(4, "token_count", fields: [
+        "turn_id": "a",
+        "info": ["total_token_usage": ["output_tokens": 120, "total_tokens": 250]]
+    ]))
+    #expect(meter.snapshot(at: at(4)).turnTotal == nil)
+    let active = meter.snapshot(at: at(40))
+    #expect(active.activeTurnStart == at(2))
+    #expect(!active.turnEnded)
+    meter.ingest(event(41, "turn_aborted", fields: ["turn_id": "b"]))
+    let ended = meter.snapshot(at: at(41))
+    #expect(ended.turnEnded)
+    #expect(ended.activeTurnStart == nil)
+    #expect(ended.rateKind == .waiting)
+    meter.ingest(event(42, "task_started", fields: ["turn_id": "c"]))
+    let restarted = meter.snapshot(at: at(42))
+    #expect(!restarted.turnEnded)
+    #expect(restarted.activeTurnStart == at(42))
+}
+
+@Test func sameTimestampReplayCannotGenerateAnAverage() {
+    var meter = UsageMeter()
+    meter.ingest(event(0, "task_started"))
+    meter.ingest(usage(0, 10_000, 1_000_000, first: true))
+    meter.ingest(event(0, "task_complete"))
+    #expect(meter.snapshot(at: at(1)).rateKind == .waiting)
+}
+
+@Test func inputOnlyReportDoesNotReviveThePreviousOutputSpeed() {
+    var meter = UsageMeter()
+    meter.ingest(event(0, "task_started"))
+    meter.ingest(usage(3, 120, 600, first: true))
+    meter.ingest(usage(5, 120, 900))
+    let snapshot = meter.snapshot(at: at(5))
+    #expect(snapshot.rateKind == .waiting)
+    #expect(snapshot.outputRate == nil)
+    #expect(snapshot.turnTotal == 900)
+    #expect(snapshot.history.last?.totalRate == 150)
+}
+
+@Test func turnAverageUsesCompleteTimingAndSurvivesDuplicateAndLateEvents() {
+    var meter = UsageMeter()
+    meter.ingest(usage(0, 300, 800))
+    meter.ingest(event(1, "task_started"))
+    meter.ingest(usage(3, 390, 1000))
+    meter.ingest(usage(6, 400, 1100))
+    meter.ingest(event(11, "turn_completed"))
+    #expect(meter.snapshot(at: at(11)).outputRate == 10)
+    meter.ingest(event(13, "task_complete"))
+    meter.ingest(usage(15, 450, 1250))
+    meter.ingest(usage(17, 5, 30))
+    let snapshot = meter.snapshot(at: at(90))
+    #expect(snapshot.rateKind == .turnAverage)
+    #expect(snapshot.outputRate == 10)
+    #expect(snapshot.totalRate == 30)
+    #expect(snapshot.turnTotal == 300)
+    #expect(snapshot.total == 30)
+    #expect(snapshot.lastRateAt == at(6))
+    meter.ingest(event(91, "turn_started"))
+    meter.ingest(usage(93, 25, 60))
+    #expect(meter.snapshot(at: at(93)).turnTotal == 30)
+}
+
+@Test func missingOrResetBaselineCannotProduceATurnAverage() {
+    for provenFirst in [false, true] {
+        var meter = UsageMeter()
+        meter.ingest(event(0, "task_started"))
+        meter.ingest(usage(5, 1000, 40_000, first: provenFirst))
+        if provenFirst { meter.ingest(usage(6, 5, 50)) }
+        meter.ingest(usage(10, 1020, 41_000))
+        #expect(meter.snapshot(at: at(10)).outputRate != nil)
+        meter.ingest(event(12, "task_complete"))
+        let snapshot = meter.snapshot(at: at(12))
+        #expect(snapshot.rateKind == .waiting)
+        #expect(snapshot.outputRate == nil)
+        #expect(snapshot.totalRate == nil)
+    }
 }
 
 @Test func newTurnExcludesTimeBetweenPromptsAndKeepsTotals() {
@@ -62,7 +158,7 @@ private func usage(_ seconds: Int, _ output: Int, _ total: Int, _ cached: Int = 
     meter.ingest(event(0, "task_started"))
     meter.ingest(usage(5, 50, 300, 0, first: true))
     meter.ingest(event(6, "task_complete"))
-    #expect(meter.snapshot(at: at(6)).rateKind == .lastAverage)
+    #expect(meter.snapshot(at: at(6)).rateKind == .turnAverage)
     meter.ingest(event(1000, "task_started"))
     #expect(meter.snapshot(at: at(1000)).total == 300)
     #expect(meter.snapshot(at: at(1000)).outputRate == nil)
@@ -70,7 +166,8 @@ private func usage(_ seconds: Int, _ output: Int, _ total: Int, _ cached: Int = 
     meter.ingest(usage(1005, 200, 600, 0))
     #expect(meter.snapshot(at: at(1005)).outputRate == 30)
     meter.ingest(event(1006, "turn_aborted"))
-    #expect(meter.snapshot(at: at(1006)).rateKind == .lastAverage)
+    #expect(meter.snapshot(at: at(1006)).rateKind == .turnAverage)
+    #expect(meter.snapshot(at: at(1006)).outputRate == 25)
 }
 
 @Test func inheritedOrTruncatedHistoryUsesFirstSampleAsBaseline() {
@@ -209,7 +306,7 @@ private func usage(_ seconds: Int, _ output: Int, _ total: Int, _ cached: Int = 
         RateSample(start: at(0), end: at(5), outputRate: 4, totalRate: 100),
         RateSample(start: at(5), end: at(10), outputRate: 8, totalRate: 200)
     ])
-    #expect(gap.lastRateAt == at(60) && gap.outputRate == 1)
+    #expect(gap.lastRateAt == at(60) && gap.outputRate == nil)
     meter.ingest(usage(65, 135, 2100))
     #expect(meter.snapshot(at: at(65)).history.last == RateSample(start: at(60), end: at(65), outputRate: 5, totalRate: 20))
     #expect(meter.snapshot(at: at(200)).history.isEmpty)

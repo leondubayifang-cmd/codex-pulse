@@ -6,7 +6,9 @@ if (args is ["--composer-fixture"])
     // Emit the actual assembly's narrow display operations for a synthetic browser fixture.
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {
         probe = ComposerDisplay.Probe, remove = ComposerDisplay.Remove,
-        paint = ComposerDisplay.Paint(new("23.4", "31.9K", "93%", "normal", "live"))
+        paint = ComposerDisplay.Paint(new("23.4", "31.9K", "93%", "normal", "live")),
+        thinking = ComposerDisplay.Paint(new("等待输出", "31.9K", "93%", "neutral", "thinking", TurnKey: 1700000000000)),
+        average = ComposerDisplay.Paint(new("20", "31.9K", "93%", "neutral", "average"))
     }));
     return;
 }

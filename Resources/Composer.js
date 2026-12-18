@@ -36,7 +36,8 @@
     return "noToolbar";
   }
   const {footer, row, left, right} = target;
-  if (previous?.parentElement === row && previous.pulseStatus && previous.updatePulse?.(target, metrics)) {
+  if (previous?.pulseVersion === 3 && previous.parentElement === row &&
+      previous.pulseStatus && previous.updatePulse?.(target, metrics)) {
     return previous.pulseStatus;
   }
   previous?.disposePulse?.();
@@ -44,6 +45,7 @@
   // Keep the text inside the composer's clipping and stacking context. The host's
   // own buttons keep their original flex widths, event targets and tab order.
   const label = document.createElement("span");
+  label.pulseVersion = 3;
   label.dataset.codexPulse = "";
   label.setAttribute("role", "img");
   label.style.cssText = `
@@ -64,8 +66,97 @@
   const turn = part("opacity:.9");
   const cache = part("opacity:.9");
   const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-  let expiry, current, lastLayout;
+  // Only inspect the current assistant body. Unknown markup, prompts, tools
+  // and hidden pages fall back to the native counter reading.
+  const excluded = fields + ',[hidden],[inert],[aria-hidden="true"],[data-codex-pulse],' +
+    '[data-composer-footer-responsive],[data-codex-composer-root],[data-user-message-bubble],' +
+    '[data-local-conversation-user-anchor="true"],[data-conversation-role]:not([data-conversation-role="assistant"]),' +
+    '[data-message-author-role]:not([data-message-author-role="assistant"]),[data-tool-call],[data-tool-name],' +
+    'button,[role=button],[role=status],[role=toolbar],script,style,svg,template';
+  function latestReply() {
+    // The desktop keeps previous timelines mounted. Match only the timeline
+    // containing this toolbar, even if a cached one comes later in the DOM.
+    const timeline = footer.closest("[data-app-action-timeline-scroll]") ||
+      footer.closest("[data-request-input-activity-root]");
+    if (!timeline && document.querySelector("[data-app-action-timeline-scroll]")) return;
+    const scope = timeline || document;
+    const turns = scope.querySelectorAll("[data-turn-key]");
+    const turn = turns[turns.length - 1];
+    if (turn) {
+      const parts = turn.querySelectorAll('[data-markdown-text-style="assistant-message"],' +
+        '[data-user-message-bubble],[data-local-conversation-user-anchor="true"],[data-conversation-role="user"]');
+      const reply = parts[parts.length - 1];
+      if (!reply?.matches('[data-markdown-text-style="assistant-message"]')) return;
+      // Depending on the desktop build, the author marker is either a
+      // sibling in the same response item or an ancestor of the markdown.
+      const item = reply.closest("[data-response-update-item]");
+      if (item?.querySelector('[data-conversation-role]:not([data-conversation-role="assistant"])')) return;
+      if (item?.querySelector('[data-conversation-role="assistant"]') ||
+          reply.closest('[data-conversation-role="assistant"],[data-local-conversation-final-assistant="true"],[data-turn-response="answer"]')) return reply;
+      // During streaming the assistant marker may not have mounted yet.
+      if (timeline && item?.closest("[data-turn-transcript]") && turn.contains(item)) return reply;
+    } else {
+      const messages = scope.querySelectorAll("[data-message-author-role]");
+      const reply = messages[messages.length - 1];
+      if (reply?.dataset.messageAuthorRole === "assistant") return reply;
+    }
+  }
+  function tokenEstimate(reply) {
+    // Keep only a running number. Bound work on long replies or highlighted code.
+    const walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
+    let units = 0, characters = 0, nodes = 0;
+    for (let node; (node = walker.nextNode());) {
+      if (++nodes > 2048) return;
+      const el = node.parentElement;
+      if (el.closest(excluded) || !el.checkVisibility({visibilityProperty:true, opacityProperty:true})) continue;
+      characters += node.length;
+      if (characters > 65536) return;
+      const text = node.data;
+      // Roughly four ASCII characters or one CJK character per token.
+      for (let i = 0; i < text.length; i++) units += text.charCodeAt(i) < 128 ? 1 : 4;
+    }
+    return units / 4;
+  }
+  let stream;
+  const maySample = value => !value.totalMode && !value.locked && !document.hidden &&
+    Number.isSafeInteger(value.turnKey) && value.turnKey > 0 &&
+    ["thinking", "estimated", "live"].includes(value.state);
+  function sample(value) {
+    const previousSample = stream;
+    stream = null;
+    if (!maySample(value)) return value;
+    const reply = latestReply();
+    if (!reply || reply.closest(excluded) || !visible(reply)) return value;
+    const tokens = tokenEstimate(reply);
+    if (!Number.isFinite(tokens)) return value;
+    // Do not watch or retain the conversation tree.
+    const now = performance.now();
+    stream = {key:value.turnKey, reply:new WeakRef(reply), at:now, tokens, intervals:[]};
+    if (previousSample?.key !== value.turnKey || previousSample.reply.deref() !== reply) return value;
+    const seconds = (now - previousSample.at) / 1000;
+    const growth = tokens - previousSample.tokens;
+    // One quiet half-tick between bursts must not shorten the next interval
+    // or flash back to waiting. Never extend a quiet sample's timestamp.
+    if (growth === 0 && seconds >= 0 && seconds < 0.85) {
+      stream = previousSample;
+      if (value.state === "live" || !stream.estimate) return value;
+      return {...value, ...stream.estimate};
+    }
+    if (seconds < 0.25 || seconds > 2.5 || growth <= 0 || growth > 250 * seconds) return value;
+    const intervals = stream.intervals = previousSample.intervals.slice(-2);
+    intervals.push({seconds, growth});
+    if (value.state === "live") return value;
+    const rate = intervals.reduce((sum, i) => sum + i.growth, 0) /
+      intervals.reduce((sum, i) => sum + i.seconds, 0);
+    const valid = Number.isFinite(value.low) && Number.isFinite(value.high) && value.low > 0 && value.low < value.high;
+    const grade = rate < (valid ? value.low : 18) ? "caution" : rate < (valid ? value.high : 30) ? "normal" : "good";
+    stream.estimate = {state:"estimated", speed:String(Math.floor(rate * 10) / 10), grade};
+    return {...value, ...stream.estimate};
+  }
+  let expiry, halfway, current, lastLayout;
   function dispose() {
+    stream = null;
+    clearTimeout(halfway);
     clearTimeout(expiry);
     resize.disconnect();
     changes.disconnect();
@@ -80,6 +171,8 @@
     }
   }
   function hide(reason) {
+    stream = null;
+    clearTimeout(halfway);
     label.style.visibility = "hidden";
     label.pulseStatus = reason;
     lastLayout = null;
@@ -126,19 +219,24 @@
     label.style.top = y + "px";
     label.style.transform = "translate(-50%,-50%)";
     const {speed, state, locked, totalMode} = current;
-    const hasRate = state === "live" || state === "last";
+    const estimated = state === "estimated", average = state === "average";
+    const hasRate = state === "live" || estimated || average;
     const en = current.language === "en";
-    const note = en
-      ? (locked ? "Pinned " : "") + (state === "last" ? "Last " : "") + (totalMode ? "Total " : "")
-      : (locked ? "锁定 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总速" : "");
-    const speedText = (note ? note + " " : "") + speed + (hasRate ? " tok/s" : "");
+    function prefix(compact) {
+      if (en) return (locked ? "Pinned " : "") + (average ? "Avg " : "") + (totalMode ? "Total " : "");
+      const pin = locked ? (compact ? "锁 " : "锁定 ") : "";
+      if (average) return pin + (totalMode ? "总均速 " : "均速 ");
+      return pin + (totalMode ? (compact ? "总 " : "总速 ") : "");
+    }
+    const reading = (estimated ? "≈" : "") + speed;
+    const speedText = prefix(false) + reading + (hasRate ? " tok/s" : "");
     // Keep the surrounding toolbar and both usage counters in the host's text color.
     const palette = {
       caution: [dark ? "#ffb65c" : "#a04b00", en ? "Slow" : "偏慢"],
       normal:  [dark ? "#65d9ad" : "#08704d", en ? "Normal" : "正常"],
       good:    [dark ? "#81bbff" : "#075cbb", en ? "Fast" : "流畅"]
     };
-    const grade = state === "live" && !totalMode && Object.hasOwn(palette, current.grade)
+    const grade = (state === "live" || estimated) && !totalMode && Object.hasOwn(palette, current.grade)
       ? palette[current.grade] : null;
     rate.style.color = grade?.[0] ?? "inherit";
     dot.style.color = grade?.[0] ?? (state === "error" ? "#e89736" : "inherit");
@@ -146,7 +244,8 @@
     set(rate, speedText);
     set(turn, (en ? "Turn " : "本轮 ") + current.turn);
     set(cache, (en ? "Cache " : "缓存 ") + current.cache);
-    label.setAttribute("aria-label", [grade ? speedText + " " + grade[1] : speedText, turn.textContent, (en ? "Cache hit rate " : "会话缓存命中率 ") + current.cache].join(en ? ", " : "，"));
+    const spoken = (estimated ? en ? "Estimated " : "估算 " : "") + speedText + (grade ? " " + grade[1] : "");
+    label.setAttribute("aria-label", [spoken, turn.textContent, (en ? "Cache hit rate " : "会话缓存命中率 ") + current.cache].join(en ? ", " : "，"));
     label.style.maxWidth = "none";
     cache.style.display = turn.style.display = "";
     label.style.gap = "14px";
@@ -158,8 +257,7 @@
     if (label.offsetWidth > available) cache.style.display = "none";
     if (label.offsetWidth > available) turn.style.display = "none";
     if (label.offsetWidth > available && hasRate) {
-      const compact = en ? note : (locked ? "锁 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总" : "");
-      set(rate, (compact ? compact + " " : "") + speed + "/s");
+      set(rate, prefix(true) + reading + "/s");
     }
     if (label.offsetWidth > available) label.style.maxWidth = "0px";
     label.pulseStatus = label.style.maxWidth === "0px" ? "noSpace" : "visible";
@@ -186,10 +284,22 @@
     if (!label.matches(selector) || label.hidden || label.style.display !== "inline-flex" ||
         (label.pulseStatus === "visible" && !visible(label)) ||
         [dot, rate, turn, cache].some(el => el.parentElement !== label)) return false;
-    current = value;
+    clearTimeout(halfway);
+    current = sample(value);
     clearTimeout(expiry);
     expiry = setTimeout(dispose, 7500);
     layout();
+    // Catch shorter replies between the hosts' one-second refreshes. This
+    // single extra sample never renews expiry or starts another polling loop.
+    if (label.pulseStatus === "visible" && value.state !== "live" && maySample(value)) {
+      const painted = performance.now();
+      halfway = setTimeout(() => {
+        if (performance.now() - painted >= 900 || !label.isConnected ||
+            !visible(footer) || document[owner] !== label) return;
+        current = sample(value);
+        layout();
+      }, 500);
+    }
     return true;
   };
   label.updatePulse(target, metrics);

@@ -1,6 +1,17 @@
-# Codex Pulse 1.8.1
+# Codex Pulse 1.8.2
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
+
+## Reading the speed on macOS and Windows
+
+| Composer | What it means |
+| --- | --- |
+| **23.4 tok/s** | A rolling rate from at least two consecutive usage intervals of up to 12 seconds each. The newest report is at most 8 seconds old. |
+| **≈23.4 tok/s** | When reports are sparse, Pulse estimates the rate from visible reply growth. Otherwise it can use the most recent positive output interval, up to 30 seconds long and at most 12 seconds old. |
+| **Waiting for output** | The turn is active but there is no fresh reading. This is common during tool calls or pauses. |
+| **Avg** | Reported tokens for the turn divided by elapsed time, including tool waits, through completion or cancellation. A dash means there was no reliable average. |
+
+The composer can estimate visible output only when the window title uniquely matches an active local session. Pinned sessions and Total mode use log readings only. Character counts are approximate and vary with language, code and rendering speed. Very short replies can finish between samples. Menu, tray and historical comparisons use local logs only. The page never sends reply text to Pulse.
 
 ## Windows 11 x64 preview
 
@@ -43,7 +54,7 @@ In **Details**, click a card heading to reveal its breakdown. Open **This turn**
 | Tokens in this turn | 8M or more | 1M to under 8M | Below 1M |
 | Cached share of session input | Below 90% | 90% to under 98% | 98% or more |
 
-A turn can include multiple model calls. The cache percentage uses cumulative cached input divided by cumulative input. Low cache readings have a two-turn warm-up. A hollow dot marks an earlier rate. Live output changes color after three consecutive new samples in a different band.
+A turn can include multiple model calls. The cache percentage uses cumulative cached input divided by cumulative input. Low cache readings have a two-turn warm-up. A solid dot indicates a recent rolling rate. Its color changes after three consecutive new samples in a different band. Estimates use the current band immediately and do not count toward that change. Turn averages are neutral.
 
 **Was today slow?** Pulse compares median output across completed turns for the same model and reasoning effort. A verdict needs at least five qualifying turns across two sessions today and ten turns over the preceding seven calendar days. With enough history, the live thresholds can move up to 20%. Tool waits, workload and network conditions all affect observed speed. This is a personal baseline, independent of service availability.
 
@@ -55,7 +66,7 @@ A turn can include multiple model calls. The cache percentage uses cumulative ca
 
 <img src="docs/composer.png" width="774" alt="Sample composer with blue output speed, neutral turn usage and a neutral cache percentage">
 
-Pulse can place a temporary readout between permissions and the model picker without an overlay. Only live output speed and its dot change color. The other two values keep the toolbar color. Readings collapse in narrow layouts and move out of the way of drafts.
+Pulse can place a temporary readout between permissions and the model picker without an overlay. Only output speed and its dot change color. The other two values keep the toolbar color. Readings collapse in narrow layouts and move out of the way of drafts.
 
 ### Open Codex directly
 

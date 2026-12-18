@@ -22,7 +22,15 @@ static class TrayTests
                 or LinkState.UnrecognizedToolbar), $"retry for {state}");
         var sample = new Reading("32", "12M", "99%", "good", "live", "private", "caution", "good");
         Check(TrayLabels.Speed(sample) == ("较快","good"), "speed color");
-        Check(TrayLabels.Speed(sample with { State = "last" }) == ("上次","neutral"), "last neutral");
+        var estimate = sample with { State = "estimated" };
+        var average = sample with { State = "average" };
+        var waiting = sample with { State = "thinking", Speed = "等待输出" };
+        Check(TrayLabels.Speed(estimate) == ("区间估算", "good") &&
+            TrayLabels.Hint(estimate, LinkState.Connected).Contains("≈32 tok/s"), "clearly identify log-based estimates");
+        Check(TrayLabels.Speed(average) == ("本轮均速", "neutral") &&
+            TrayLabels.Hint(average, LinkState.Connected).Contains("本轮均速 32 tok/s"), "neutral full-turn average");
+        Check(TrayLabels.Speed(waiting).Grade == "neutral" && !TrayLabels.Hint(waiting, LinkState.Connected).Contains("tok/s"),
+            "waiting without a dummy rate or unit");
         Check(TrayLabels.Turn(sample) == "较高" && TrayLabels.Cache(sample) == "优秀", "secondary grades");
         Check(!TrayLabels.Hint(sample,LinkState.Connected).Contains(sample.Session), "private tooltip");
         Check(TrayLabels.Hint(sample with { Speed = new string('1',90) },LinkState.WaitingForDesktop).Length <= 63,
