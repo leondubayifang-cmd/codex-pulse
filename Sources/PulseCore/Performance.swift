@@ -78,6 +78,15 @@ public struct DailySummary: Sendable, Equatable {
     public let grade: PulseGrade
     public let thresholds: SpeedThresholds
 
+    /// Keep the median available while withholding comparisons with too little history.
+    public var qualifiedChangePercent: Double? {
+        Self.hasEnoughSamples(turns, sessions, historyTurns) ? changePercent : nil
+    }
+
+    private static func hasEnoughSamples(_ turns: Int, _ sessions: Int, _ history: Int) -> Bool {
+        turns >= 5 && sessions >= 2 && history >= minimumHistoryTurns
+    }
+
     /// Supply today's output rates and first-token waits (seconds) oldest to newest.
     /// Each metric has its own session count and history excluding today.
     public init(today: [Double], sessions: Int, history: [Double], firstTokens: [Double],
@@ -97,7 +106,7 @@ public struct DailySummary: Sendable, Equatable {
         self.firstTokenSessions = firstTokenSessions
         firstTokenHistoryTurns = previousWaits.count
         if let wait = firstTokenMedian, let prior = firstTokenHistoryMedian, prior > 0,
-           firstTokenHistoryTurns >= minimumHistoryTurns, firstTokenTurns >= 5, firstTokenSessions >= 2 {
+           Self.hasEnoughSamples(firstTokenTurns, firstTokenSessions, firstTokenHistoryTurns) {
             firstTokenChangePercent = (wait - prior) / prior * 100
             // Keep exact millisecond cutoffs inclusive after binary floating-point scaling.
             let slow = (prior * 1.2).nextUp
@@ -118,7 +127,7 @@ public struct DailySummary: Sendable, Equatable {
             return
         }
         changePercent = (todayMedian - historyMedian) / historyMedian * 100
-        guard historyTurns >= minimumHistoryTurns, turns >= 5, sessions >= 2 else {
+        guard Self.hasEnoughSamples(turns, sessions, historyTurns) else {
             grade = .neutral
             return
         }

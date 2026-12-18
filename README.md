@@ -1,4 +1,4 @@
-# Codex Pulse 1.7
+# Codex Pulse 1.7.1
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
@@ -6,7 +6,7 @@ See how fast Codex is responding, how many tokens a turn used, and how much inpu
 
 <p align="center"><img src="docs/menu-en.png" width="360" alt="Menu showing 51.8 output tokens per second, 31,900 tokens used, a 93% cache hit rate and a two-minute trend"></p>
 
-The menu works on its own with local Codex session logs. The optional inline readout uses a private connection for a desktop session you open through Pulse. Both previews use fictional data.
+The menu works on its own with local Codex session logs. The optional inline readout uses a private connection for a desktop session you open through Pulse. All previews use fictional data.
 
 ## Build and run
 
@@ -22,6 +22,10 @@ The build produces an ad hoc signed app for local use. To keep it, quit Pulse an
 1. Run a Codex task that writes local session logs. Click the waveform in the macOS menu bar.
 2. Click **Details** for the seven-day comparison, speed bands and full token breakdown. Click the pin icon to follow one session. Without a window match, Pulse normally follows the most recently active local main session.
 3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), open the desktop with the inline readout (**Open ChatGPT via Pulse…**) or quit (**Quit Codex Pulse**).
+
+In **Details**, click a card heading to reveal its breakdown. Open **This turn** for exact token counts, **Today** for historical medians and sample counts, or **Usage limits** for reset times. Opening one card closes the previous one. Switching between **Output** and **Total** updates the speed reading, chart and optional inline readout together.
+
+<p align="center"><img src="docs/details-en.png" width="360" alt="Output speed chart, turn usage, cache hit rate, daily medians and remaining limits shown as flat cards"></p>
 
 ## Read the numbers
 

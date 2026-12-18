@@ -35,6 +35,7 @@ struct TrendView: View {
         let ink: Color = totalMode ? .teal : .accentColor
         VStack(spacing: 5) {
             Canvas { context, size in
+                guard !intervals.isEmpty else { return }
                 let plot = CGRect(x: 3, y: 4, width: max(1, size.width - 6), height: max(1, size.height - 8))
                 var guide = Path()
                 for y in [plot.midY, plot.maxY] {
@@ -95,17 +96,18 @@ struct TrendView: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
-            HStack {
-                Text(pulseText("2 分钟前", "2 min ago"))
-                Spacer()
+            ZStack {
+                HStack {
+                    Text(pulseText("2 分钟前", "2 min ago"))
+                    Spacer()
+                    Text(pulseText("现在", "Now"))
+                }
                 if !compact, let peak {
                     Text(verbatim: pulseText("峰值 ", "Peak ") + Self.compact(peak) + " tok/s")
-                } else if compact && totalMode {
-                    Text(pulseText("总消耗速度", "Total token rate"))
+                        .padding(.horizontal, 62).lineLimit(1).minimumScaleFactor(0.85)
                 }
-                Spacer()
-                Text(pulseText("现在", "Now"))
             }
+            .opacity(intervals.isEmpty ? 0 : 1)
             .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
         }
         .help(pulseText("按各采样区间的平均速度绘制。超过 30 秒的采样空档留白。",
