@@ -28,6 +28,35 @@ struct ComposerPageTests {
         }
     }
 
+    @Test func permitsOnlyTheProductionDesktopShell() {
+        let revision = String(repeating: "abc09def", count: 8)
+        let base = "codex-frame://prod/desktop-frame/public/installed/" + revision
+        let shell = base + "/shell.html?desktopFrame=1"
+        for route in ["", "&desktopRpcLevel=18#initialRoute=%2Fthread%2Fexample"] {
+            #expect(ComposerPage.validID(type: "page", url: shell + route, id: "P1") == "P1")
+        }
+        #expect(ComposerPage.validID(type: "iframe", url: shell, id: "P1") == nil)
+        for url in [
+            base + "/shell.html", base + "/shell.html?desktopFrame=0",
+            base + "/index.html?desktopFrame=1", base + "/detached-window.html?desktopFrame=1",
+            shell + "&desktopFrame=1", shell + "&detached=1", shell + "#detached=1",
+            shell + "#initialRoute=%2Favatar-overlay%2Ffloat", shell + "#initialRoute=thread&initialRoute=avatar-overlay",
+            shell.replacingOccurrences(of: "://prod/", with: "://user@prod/"),
+            shell.replacingOccurrences(of: "://prod/", with: "://prod:8080/"),
+            shell.replacingOccurrences(of: "://prod/", with: "://prod.local/"),
+            shell.replacingOccurrences(of: "public/", with: "beta/"),
+            shell.replacingOccurrences(of: revision, with: revision.uppercased()),
+            shell.replacingOccurrences(of: revision, with: revision + "0"),
+            shell.replacingOccurrences(of: revision, with: String(revision.dropLast())),
+            shell.replacingOccurrences(of: revision, with: "../" + revision),
+            shell.replacingOccurrences(of: "codex-frame:", with: "https:"),
+            "app://-/index.html?detached=1", "app://-/index.html#initialRoute=%2Favatar-overlay",
+            "app://-/index.html#/avatar-overlay", "app://-/shell.html?desktopFrame=1"
+        ] {
+            #expect(ComposerPage.validID(type: "page", url: url, id: "P1") == nil, "Rejected page: \(url)")
+        }
+    }
+
     @Test func refusesFakeOrMissingDesktop() throws {
         let mock = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "/ChatGPT.app")
         defer { try? FileManager.default.removeItem(at: mock.deletingLastPathComponent()) }

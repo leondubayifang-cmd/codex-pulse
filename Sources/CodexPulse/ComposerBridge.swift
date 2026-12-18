@@ -27,7 +27,7 @@ actor ComposerBridge {
         }
         guard script != nil else { return .failure(.missingScript) }
         guard let pipe else { return .failure(.closed) }
-        guard !pipe.ended else { return .failure(.unavailable) }
+        guard !pipe.ended else { return .failure(.sessionEnded) }
         pipe.begin()
         do {
             guard let targets = try pipe.call(.pages)["targetInfos"] as? [[String: Any]] else {
@@ -101,13 +101,9 @@ actor ComposerBridge {
 
     private func evaluate(_ expression: String, at id: String) -> Any? {
         guard let session = sessions[id], let pipe else { return nil }
-        // The target may have navigated between discovery and the paint.
-        let allowed = """
-        location.origin==='app://-' && location.pathname==='/index.html' &&
-        !new URLSearchParams(location.search).getAll('initialRoute').some(r=>r.split(/[/#?]/).filter(Boolean)[0]==='avatar-overlay')
-        """
-        let params: [String: Any] = ["expression": "(()=>{if(\(allowed)){return \(expression)}})()",
-                                     "returnByValue": true, "silent": true]
+        // Bind every operation, including cleanup, to the same eligible document.
+        let checked = "((document)=>{if(document){return \(expression)}})(\(ComposerPage.documentExpression))"
+        let params: [String: Any] = ["expression": checked, "returnByValue": true, "silent": true]
         let reply = try? pipe.call(.display, params, session: session)
         return (reply?["result"] as? [String: Any])?["value"]
     }

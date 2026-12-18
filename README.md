@@ -1,4 +1,4 @@
-# Codex Pulse 1.7.1
+# Codex Pulse 1.7.2
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
@@ -22,6 +22,8 @@ The build produces an ad hoc signed app for local use. To keep it, quit Pulse an
 1. Run a Codex task that writes local session logs. Click the waveform in the macOS menu bar.
 2. Click **Details** for the seven-day comparison, speed bands and full token breakdown. Click the pin icon to follow one session. Without a window match, Pulse normally follows the most recently active local main session.
 3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), open the desktop with the inline readout (**Open ChatGPT via Pulse…**) or quit (**Quit Codex Pulse**).
+
+Click the sun or moon in the top right to switch the Pulse menu between light and dark. Pulse saves your choice locally without changing ChatGPT or macOS. To restore automatic appearance, right-click the waveform and select **Appearance → Follow Desktop**.
 
 In **Details**, click a card heading to reveal its breakdown. Open **This turn** for exact token counts, **Today** for historical medians and sample counts, or **Usage limits** for reset times. Opening one card closes the previous one. Switching between **Output** and **Total** updates the speed reading, chart and optional inline readout together.
 
@@ -55,9 +57,15 @@ Pulse can place a temporary readout between permissions and the model picker wit
 2. If ChatGPT is already running, you can choose **Open once after quit** and quit ChatGPT yourself with ⌘Q within two minutes. Cancel the pending launch from the menu at any time. Pulse never closes the desktop app for you.
 3. In a connected session, turn **Show usage in composer** off or on without restarting. To use the normal desktop launch, quit ChatGPT and open it directly.
 
-This is an experimental desktop integration. Pulse verifies the installed production ChatGPT app before opening a private debugging pipe. No network port is opened. A small helper holds duplicate descriptors until the desktop closes, so exiting Pulse does not normally interrupt ChatGPT. Do not force-quit the helper. Restarting Pulse loses the existing connection. Use the menu or repeat the launch steps when convenient.
+### Reconnect to an existing session
 
-The layout and pipe lifecycle were tested with an isolated Electron fixture. Desktop builds can differ. If the connection is unavailable, check **Details** in the menu and see [security and compatibility](SECURITY.md).
+The optional integration uses a private debugging pipe. It opens no network port. Pulse retries transient failures after 1, 2 and 4 seconds, then every 4 seconds. It checks the session after wake and can render again after a page reload. Space constraints and drafts may temporarily hide the label.
+
+If Pulse closes or crashes, reopen the same build from the same location while the original desktop process is still running. A local session process lets the menu reconnect. The menu will respect a manually hidden readout. Keep the session process and PulseGuard running until ChatGPT closes.
+
+A normal desktop launch has no Pulse connection. After quitting ChatGPT, moving or upgrading Pulse, or losing the underlying pipe, use the manual steps above. If the session process cannot start, Pulse can still use its direct pipe for this run, without restart recovery. Reconnection never starts or quits ChatGPT on its own.
+
+The layout and recovery paths were tested in an isolated Electron fixture. This integration is experimental and desktop builds can differ. See [security and compatibility](SECURITY.md).
 
 ## Local data and limitations
 

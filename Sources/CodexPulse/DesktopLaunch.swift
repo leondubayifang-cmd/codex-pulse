@@ -13,6 +13,11 @@ struct DesktopLaunch: Sendable {
         !NSRunningApplication.runningApplications(withBundleIdentifier: DesktopIdentity.identifier).isEmpty
     }
 
+    @MainActor static var existingPID: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: DesktopIdentity.identifier)
+            .first(where: { !$0.isTerminated && $0.processIdentifier > 1 })?.processIdentifier
+    }
+
     /// The auxiliary executable and composer script must still be part of
     /// the signed build. No user-provided helper or desktop path is accepted.
     private static func bundledGuard() -> URL? {

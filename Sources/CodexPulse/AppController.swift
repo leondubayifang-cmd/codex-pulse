@@ -7,9 +7,13 @@ import ServiceManagement
 final class AppController: NSObject, NSApplicationDelegate {
     private let preferences = UserDefaults.standard
     private let appearanceReader: DesktopAppearanceReader
+    private var desktopAppearance = DesktopAppearance.system
     private var appliedAppearance: DesktopAppearance?
+    private var pulseAppearance: PulseAppearance {
+        PulseAppearance(choice: preferences.string(forKey: "pulseAppearance"))
+    }
     private let store: SessionStore
-    private let composer = ComposerBridge()
+    private let composer = SessionClient()
     private let details = NSPopover()
     private var detailsHost: NSHostingController<UsageDetails>?
     private var status: NSStatusItem?
@@ -25,21 +29,29 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var connectionIssue: ComposerIssue?
     private var launchTask: Task<Void, Never>?
     private var bridgeTask: Task<Void, Never>?
+    private var manualTask: Task<Void, Never>?
     private var hostPID: pid_t?
     private var windowTitle: String?
     private var pending = PendingOpen()
+    private var recovery = LinkRecovery()
+    private var restoredHost: NSRunningApplication?
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var sessionEnded: Bool { connectionIssue == .sessionEnded }
 
     private var connectionNote: String? {
         if pending.isArmed { return pulseText("等待你退出 ChatGPT，点按取消", "Waiting for ChatGPT to quit · click to cancel") }
         if launchTask != nil { return pulseText("正在验证并打开 ChatGPT", "Verifying and opening ChatGPT") }
         if hidden { return ComposerIssue.disabled.message }
         if hostPID == nil { return (connectionIssue ?? .closed).message }
+        if recovery.failures > 0 {
+            return pulseText("正在自动恢复输入栏连接", "Reconnecting the composer")
+        }
         return connectionIssue?.message
     }
 
     private var openTitle: String {
         if pending.isArmed { return pulseText("取消等待", "Cancel pending launch") }
-        if hostPID != nil { return pulseText("重新连接输入栏", "Reconnect composer") }
+        if hostPID != nil && !sessionEnded { return pulseText("立即重连输入栏", "Retry composer now") }
         return pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…")
     }
 
@@ -59,6 +71,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var hidden: Bool { preferences.bool(forKey: "barHidden") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        applyAppearance(desktopAppearance)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake(_:)),
+            name: NSWorkspace.didWakeNotification, object: nil)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
         if let button = item.button {
@@ -81,10 +96,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard !isTerminating else { return .terminateLater }
         isTerminating = true
         timer?.invalidate()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         historyTask?.cancel()
         pending.cancel()
         launchTask?.cancel()
+        manualTask?.cancel()
         Task {
+            await manualTask?.value
             await launchTask?.value
             await poll?.value
             await bridgeTask?.value
@@ -100,7 +118,10 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func tick() {
         guard poll == nil, !isTerminating else { return }
-        if pending.isArmed && pending.consumeIfReady(running: DesktopLaunch.alreadyRunning, now: Date()) {
+        if let restoredHost, restoredHost.isTerminated {
+            endSession(restoredHost.processIdentifier)
+        }
+        if pending.isArmed && pending.consumeIfReady(running: hostPID != nil || DesktopLaunch.alreadyRunning, now: Date()) {
             launchDesktop()
         }
         poll = Task {
@@ -121,18 +142,86 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func didWake(_ notification: Notification) {
+        recovery.reset()
+        if let pid = hostPID, !hidden, !sessionEnded {
+            retrySession(pid)
+        } else { tick() }
+    }
+
+    private func endSession(_ pid: pid_t) {
+        guard hostPID == pid else { return }
+        hostPID = nil
+        restoredHost = nil
+        windowTitle = nil
+        connectionIssue = .closed
+        recovery.reset()
+        Task { await composer.hostExited(pid) }
+        updateDetails()
+    }
+
+    private func retrySession(_ pid: pid_t) {
+        recovery.reset()
+        windowTitle = nil
+        connectionIssue = .noPage
+        Task {
+            guard hostPID == pid, !isTerminating else { return }
+            await composer.disconnect()
+            tick()
+        }
+    }
+
+    // App restarts and wake only search for an already authorized, live session.
+    // No launch flags are set and no desktop is opened in this path.
+    private func restore(pid: pid_t) async -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              app.bundleIdentifier == DesktopIdentity.identifier, !app.isTerminated,
+              await composer.resume(pid: pid) else { return false }
+        guard !app.isTerminated, !isTerminating, hostPID == nil, launchTask == nil else {
+            await composer.hostExited(pid)
+            return false
+        }
+        hostPID = pid
+        restoredHost = app
+        connectionIssue = .noPage
+        recovery.reset()
+        windowTitle = nil
+        updateDetails()
+        return true
+    }
+
+    private func recordIssue(_ issue: ComposerIssue?) async {
+        connectionIssue = issue
+        recovery.record(issue, at: uptime)
+        if issue == .unavailable {
+            windowTitle = nil
+            // Forget stale target IDs and reopen the authenticated local channel.
+            await composer.disconnect()
+        }
+    }
+
     // The menu must not wait for the desktop while it loads or reloads.
     private func refreshComposer(_ result: SessionReading, matching title: String?) {
-        guard let pid = hostPID, !hidden, bridgeTask == nil, !isTerminating else { return }
+        guard !hidden, bridgeTask == nil, manualTask == nil, launchTask == nil, !isTerminating, !pending.isArmed else { return }
+        guard let pid = hostPID else {
+            guard let pid = DesktopLaunch.existingPID,
+                  recovery.shouldProbe(pid: pid, enabled: !hidden, at: uptime) else { return }
+            bridgeTask = Task {
+                defer { bridgeTask = nil }
+                _ = await restore(pid: pid)
+            }
+            return
+        }
+        guard recovery.ready(at: uptime), !sessionEnded else { return }
         let lock = lockedID
         bridgeTask = Task {
             defer { bridgeTask = nil }
-            let prepared = await composer.prepare(enabled: true)
+            let prepared = await composer.prepare()
             guard !hidden, !isTerminating, hostPID == pid, lock == lockedID else { return }
             switch prepared {
             case .failure(let reason):
-                connectionIssue = reason
                 windowTitle = nil
+                await recordIssue(reason)
             case .success(let current):
                 windowTitle = current
                 // Wait one local meter tick when changing windows instead of
@@ -145,8 +234,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                                             hasSession: result.selected != nil, failed: result.errorMessage != nil,
                                             locked: lock != nil, speedGrade: speedGrade, language: .current)
                 let issue = await composer.render(metrics)
-                guard hostPID == pid, !hidden else { return }
-                connectionIssue = issue
+                guard hostPID == pid, !hidden, !isTerminating else { return }
+                await recordIssue(issue)
             }
             updateDetails()
         }
@@ -178,7 +267,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func applyAppearance(_ theme: DesktopAppearance) {
+    private func applyAppearance(_ desktop: DesktopAppearance) {
+        desktopAppearance = desktop
+        let theme = pulseAppearance.resolved(desktop: desktop)
         guard theme != appliedAppearance else { return }
         appliedAppearance = theme
         let appearance: NSAppearance? = switch theme {
@@ -187,6 +278,18 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .system: nil
         }
         details.appearance = appearance
+        detailsHost?.view.appearance = appearance
+    }
+
+    private func setAppearance(_ choice: PulseAppearance) {
+        preferences.set(choice.rawValue, forKey: "pulseAppearance")
+        applyAppearance(desktopAppearance)
+    }
+
+    @objc private func chooseAppearance(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String,
+              let choice = PulseAppearance(rawValue: value) else { return }
+        setAppearance(choice)
     }
 
     private func updateDetails(resize: Bool = false) {
@@ -212,6 +315,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                      onOptions: { [weak self] in self?.showOptions() },
                      connectionNotice: connectionNote,
                      onReconnect: launchTask == nil ? { [weak self] in self?.reconnect() } : nil,
+                     onSetDarkMode: { [weak self] in self?.setAppearance($0 ? .dark : .light) },
                      onResize: { [weak self] height in
                          guard let self, details.isShown else { return }
                          details.contentSize = NSSize(width: 360, height: height)
@@ -230,6 +334,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if details.isShown { details.performClose(nil); return }
         let content = NSHostingController(rootView: detailView())
         detailsHost = content
+        content.view.appearance = details.appearance
         details.contentViewController = content
         details.contentSize = content.view.fittingSize
         details.behavior = .transient
@@ -264,10 +369,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let connectionNote {
             menu.addItem(withTitle: connectionNote, action: nil, keyEquivalent: "").isEnabled = false
         }
-        if launchTask == nil && (hostPID == nil || connectionIssue == .unavailable) {
+        if launchTask == nil && (hostPID == nil || connectionIssue == .unavailable || sessionEnded || pending.isArmed) {
             add(openTitle, action: #selector(reconnect), to: menu)
         }
-        if hostPID != nil {
+        if hostPID != nil && !sessionEnded {
             add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
         }
         let speeds = submenu(pulseText("速度指标", "Rate metric"), of: menu)
@@ -289,6 +394,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                                checked: lockedID == candidate.id, value: candidate.id)
                 item.toolTip = candidate.title
             }
+        }
+        let appearance = submenu(pulseText("外观", "Appearance"), of: menu)
+        for theme in PulseAppearance.allCases {
+            add(theme.displayTitle, action: #selector(chooseAppearance(_:)), to: appearance,
+                checked: pulseAppearance == theme, value: theme.rawValue)
         }
         let language = submenu("语言 · Language", of: menu)
         let choice = preferences.string(forKey: "pulseLanguage")
@@ -361,6 +471,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             Task { await composer.disconnect() }
         }
         connectionIssue = nil
+        recovery.reset()
         updateDetails()
         tick()
     }
@@ -374,26 +485,44 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reconnect() {
-        guard launchTask == nil, !isTerminating else { return }
+        guard launchTask == nil, manualTask == nil, !isTerminating else { return }
         if pending.isArmed {
             pending.cancel()
             updateDetails()
             return
         }
-        if hostPID != nil {
+        if let pid = hostPID, !sessionEnded {
             preferences.set(false, forKey: "barHidden")
-            connectionIssue = nil
-            Task { await composer.disconnect(); tick() }
+            retrySession(pid)
             return
         }
+        if hostPID == nil, let pid = DesktopLaunch.existingPID {
+            manualTask = Task {
+                defer { manualTask = nil }
+                await bridgeTask?.value
+                guard !isTerminating, launchTask == nil, !pending.isArmed else { return }
+                if hostPID != nil { return }
+                if await restore(pid: pid) {
+                    preferences.set(false, forKey: "barHidden")
+                    updateDetails()
+                } else if !isTerminating && hostPID == nil {
+                    confirmLaunch()
+                }
+            }
+            return
+        }
+        confirmLaunch()
+    }
+
+    private func confirmLaunch() {
         details.close()
         let running = DesktopLaunch.alreadyRunning
         let alert = NSAlert()
         alert.messageText = pulseText("通过 Pulse 打开 ChatGPT", "Open ChatGPT via Pulse")
         let instructions = running
             ? pulseText("先保存草稿并完成任务。选择下方操作后，请在两分钟内自行按 ⌘Q 退出 ChatGPT，Pulse 会将它重新打开一次。", "Finish tasks and save drafts first. After choosing the action below, quit ChatGPT with ⌘Q within two minutes. Pulse will reopen it once.")
-            : pulseText("仅本次启动使用输入栏连接。", "Use the composer connection for this launch only.")
-        let explanation = pulseText("Pulse 使用私有调试管道读取窗口标题并显示用量，不开放网络端口。实验功能，桌面端更新可能影响兼容性。", "Pulse uses a private debugging pipe to read the window title and display usage. No network port is opened. Desktop updates may affect this experimental feature.")
+            : pulseText("打开 ChatGPT 并在输入栏显示用量。", "Open ChatGPT and show usage in the composer.")
+        let explanation = pulseText("Pulse 使用私有调试管道读取窗口标题并显示用量，不开放网络端口。仅在本次 ChatGPT 运行期间自动重连。此功能仍在试验中。", "Pulse uses a private debugging pipe to read the window title and display usage. No network port is opened. Automatic reconnection lasts only for this desktop session. This feature is experimental.")
         alert.informativeText = instructions + "\n\n" + explanation
         alert.addButton(withTitle: running ? pulseText("退出后打开一次", "Open once after quit") : pulseText("打开并连接", "Open and connect"))
         alert.addButton(withTitle: pulseText("取消", "Cancel")).keyEquivalent = "\u{1b}"
@@ -408,22 +537,16 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func launchDesktop() {
         guard hostPID == nil, launchTask == nil, !isTerminating else { return }
-        launchTask = Task {
+        launchTask = Task { [self] in
             defer { launchTask = nil; updateDetails() }
             do {
                 let session = try await DesktopLaunch.start()
                 hostPID = session.pid
                 preferences.set(false, forKey: "barHidden")
                 connectionIssue = .noPage
-                await composer.connect(output: session.output, input: session.input)
-                session.onExit { [weak self] in
-                    guard let self, hostPID == session.pid else { return }
-                    hostPID = nil
-                    windowTitle = nil
-                    connectionIssue = .closed
-                    Task { await self.composer.hostExited() }
-                    updateDetails()
-                }
+                recovery.reset()
+                await composer.connect(pid: session.pid, output: session.output, input: session.input)
+                session.onExit { [weak self] in self?.endSession(session.pid) }
             } catch {
                 let issue = error as? ComposerIssue ?? .launchFailed
                 connectionIssue = issue

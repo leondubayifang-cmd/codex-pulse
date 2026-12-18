@@ -152,3 +152,53 @@ done:
     close_pair(output);
     return error;
 }
+
+// A separate instance owns the pipe during a Pulse restart. Inherited descriptors
+// never pass through the local display protocol. No user-supplied executable or
+// extra desktop invocation is involved in reconnecting.
+int pulse_session_start(const char *selfPath, pid_t host, int output, int input) {
+    if (!selfPath || selfPath[0] != '/' || host <= 1 || input < 0 || output < 0 || input == output)
+        return EINVAL;
+    int sync[2] = {-1, -1};
+    int error = make_pair(sync);
+    int a = -1, b = -1;
+    pid_t worker = -1;
+    char number[32];
+    snprintf(number, sizeof(number), "%d", host);
+    char *args[] = { (char *)selfPath, "--pulse-session", number, NULL };
+    char *env[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+    if (!error && (a = fcntl(output, F_DUPFD_CLOEXEC, 6)) < 0) error = errno;
+    if (!error && (b = fcntl(input, F_DUPFD_CLOEXEC, 6)) < 0) error = errno;
+    if (!error) error = configure_client(sync[0]);
+    if (!error) error = launch(selfPath, args, env, a, b, sync[1], &worker);
+    if (a >= 0) close(a);
+    if (b >= 0) close(b);
+    if (!error) {
+        close(sync[1]);
+        sync[1] = -1;
+        pthread_t reaper;
+        error = pthread_create(&reaper, NULL, reap_guard, (void *)(intptr_t)worker);
+        if (error) {
+            close_pair(sync);
+            reap_guard((void *)(intptr_t)worker);
+            return error;
+        }
+        pthread_detach(reaper);
+        error = wait_ready(sync[0]);
+        if (!error && send(sync[0], "G", 1, MSG_DONTWAIT) != 1) error = EIO;
+    }
+    close_pair(sync);
+    return error;
+}
+
+// Unless the original client acknowledges the handoff, leave the pipe alone.
+int pulse_session_ready(void) {
+    int yes = 1, fd = 5;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes)) < 0 ||
+        send(fd, "R", 1, MSG_DONTWAIT) != 1) return 0;
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    char c = 0;
+    int ok = poll(&p, 1, 3000) > 0 && recv(fd, &c, 1, MSG_DONTWAIT) == 1 && c == 'G';
+    close(fd);
+    return ok;
+}

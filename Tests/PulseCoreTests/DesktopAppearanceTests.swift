@@ -40,3 +40,22 @@ import Testing
     try FileManager.default.removeItem(at: config)
     #expect(await reader.current(at: now.addingTimeInterval(15)) == .system)
 }
+
+@Test func pulseFollowsDesktopByDefaultAndAfterReset() {
+    for choice in [nil, "", "unknown", "desktop"] {
+        let theme = PulseAppearance(choice: choice)
+        #expect(theme == .desktop)
+        #expect(theme.resolved(desktop: .dark) == .dark)
+        #expect(theme.resolved(desktop: .light) == .light)
+        #expect(theme.resolved(desktop: .system) == .system)
+    }
+}
+
+@Test func pulseOverrideSurvivesReloadAndDesktopChanges() {
+    for (choice, expected) in [(PulseAppearance.dark, DesktopAppearance.dark), (.light, .light)] {
+        let restored = PulseAppearance(choice: choice.rawValue)
+        for desktop in [DesktopAppearance.system, .light, .dark] {
+            #expect(restored.resolved(desktop: desktop) == expected)
+        }
+    }
+}

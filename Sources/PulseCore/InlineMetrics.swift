@@ -1,6 +1,6 @@
 import Foundation
 
-public struct InlineMetrics: Encodable, Equatable, Sendable {
+public struct InlineMetrics: Codable, Equatable, Sendable {
     public let language: PulseLanguage
     public let grade: PulseGrade
     public let speed: String

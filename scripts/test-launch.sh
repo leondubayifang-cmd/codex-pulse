@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sandbox="$(mktemp -d)"
-trap 'rm -f "$sandbox/guard" "$sandbox/desktop" "$sandbox/check" && rmdir "$sandbox"' EXIT
+trap 'rm -f "$sandbox/guard" "$sandbox/desktop" "$sandbox/check" "$sandbox/link" "$sandbox/other" && rmdir "$sandbox"' EXIT
 flags=(-mmacosx-version-min=14.0 -Wall -Wextra -Werror -I Sources/PulseLaunch/include)
 clang "${flags[@]}" Sources/PulseGuard/main.c -o "$sandbox/guard"
 clang "${flags[@]}" scripts/fixtures/mock-desktop.c -o "$sandbox/desktop"
@@ -13,3 +13,10 @@ for test_case in Q H D C F E; do
     "$sandbox/check" "$sandbox/desktop" "$sandbox/guard" "$test_case"
 done
 echo "PASS · desktop and guard lifecycle"
+
+# Both sides authenticate the running code and reject identical copies in a different location.
+clang "${flags[@]}" Sources/PulseLaunch/LocalLink.c scripts/fixtures/local-link-check.c \
+    -framework Security -framework CoreFoundation -o "$sandbox/link"
+codesign --force --sign - --options runtime --identifier local.codexpulse.link-test "$sandbox/link"
+cp "$sandbox/link" "$sandbox/other"
+"$sandbox/link" "$sandbox/other"

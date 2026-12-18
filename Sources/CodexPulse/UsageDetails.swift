@@ -18,6 +18,7 @@ struct UsageDetails: View {
     let onOptions: () -> Void
     var connectionNotice: String? = nil
     var onReconnect: (() -> Void)? = nil
+    var onSetDarkMode: (Bool) -> Void = { _ in }
     var onResize: ((CGFloat) -> Void)? = nil
 
     // Use the property wrapper directly so Command Line Tools need no SwiftUIMacros plugin.
@@ -71,6 +72,11 @@ struct UsageDetails: View {
             Spacer(minLength: 2)
             if let connectionNotice {
                 icon("link", title: connectionNotice, action: onReconnect ?? onOptions)
+            }
+            icon(scheme == .dark ? "sun.max" : "moon",
+                 title: scheme == .dark ? pulseText("切换到浅色", "Switch to light mode")
+                                        : pulseText("切换到深色", "Switch to dark mode")) {
+                onSetDarkMode(scheme != .dark)
             }
             if locked || canPin {
                 icon(locked ? "pin.fill" : "pin",

@@ -1,11 +1,12 @@
 import Foundation
 
-public enum ComposerIssue: String, Error, Sendable {
-    case disabled, closed, invalid, launchFailed, unavailable, noPage, missingScript, noToolbar, editing, noSpace
+public enum ComposerIssue: String, Error, Sendable, Codable {
+    case disabled, closed, sessionEnded, invalid, launchFailed, unavailable, noPage, missingScript, noToolbar, editing, noSpace
 
     public var message: String {
         switch self {
         case .disabled: pulseText("输入栏显示已关闭", "Composer display is off")
+        case .sessionEnded: pulseText("原连接已结束，请在方便时通过 Pulse 重新打开 ChatGPT", "Link ended. Reopen ChatGPT via Pulse when convenient.")
         case .closed: pulseText("通过 Pulse 打开 ChatGPT 以连接输入栏", "Open ChatGPT from Pulse to connect")
         case .invalid: pulseText("找不到签名有效的 ChatGPT 应用", "A verified ChatGPT installation is required")
         case .launchFailed: pulseText("未能启动独立连接", "Could not start the private connection")

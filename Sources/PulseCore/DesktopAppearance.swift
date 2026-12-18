@@ -65,6 +65,31 @@ public enum DesktopAppearance: String, Sendable {
     }
 }
 
+/// The menu can follow the desktop or override it without editing the desktop configuration.
+public enum PulseAppearance: String, CaseIterable, Sendable {
+    case desktop, light, dark
+
+    public init(choice: String?) {
+        self = choice.flatMap(Self.init(rawValue:)) ?? .desktop
+    }
+
+    public func resolved(desktop: DesktopAppearance) -> DesktopAppearance {
+        switch self {
+        case .desktop: desktop
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .desktop: pulseText("跟随桌面端", "Follow Desktop")
+        case .light: pulseText("浅色", "Light")
+        case .dark: pulseText("深色", "Dark")
+        }
+    }
+}
+
 public actor DesktopAppearanceReader {
     private let config: URL
     private var lastCheck = Date.distantPast

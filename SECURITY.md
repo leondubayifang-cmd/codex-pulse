@@ -3,7 +3,7 @@
 ## What Pulse reads
 
 - Local Codex journals can contain prompts, responses, file paths and tool output. Pulse processes them locally for usage events, timing, model and reasoning settings, session metadata and limits.
-- Session titles come from `session_index.jsonl` and may be visible in the menu. The app reads `config.toml` for appearance. Preferences such as a pinned session ID are stored in macOS user defaults.
+- Session titles come from `session_index.jsonl` and may be visible in the menu. The app reads `config.toml` for appearance. Preferences such as a pinned session ID and a Pulse-only appearance override are stored in macOS user defaults.
 
 ## Optional desktop integration
 
@@ -11,7 +11,11 @@ Pulse works from local logs with no telemetry or cloud sync. It can open the sig
 
 The debugging protocol is privileged. Only use builds you trust. Pulse validates the desktop identity and its own packaged helper, starts a new process with anonymous local descriptors and opens no listening port. It selects main app pages, checks their location again before rendering, reads window title and focus, and uses the packaged Composer.js to display formatted metrics. It neither changes the installed desktop files nor forwards arbitrary commands from other apps.
 
-Use **Show usage in composer** to hide the label and stop querying the window without closing the connection. PulseGuard holds duplicate descriptors until ChatGPT closes. It does not read or relay page data. Some desktop runtimes may quit if all pipe holders disappear, so do not force-stop both processes while working. Restarting Pulse cannot recover an existing pipe. To end the connection, quit the desktop normally.
+A manually opened desktop session can keep one extra instance of the Pulse executable running in the background. It holds the private pipe until the desktop process ends. A local Unix socket in the user's private temporary directory carries bounded, typed messages for window selection, status, label updates and removal. Both peers verify the user and the running code's hash and executable path using the kernel's peer audit token. The local protocol has no operation to launch a desktop, relay scripts, or return raw desktop descriptors. It opens no IP listener and saves no titles or usage payloads to the socket path.
+
+When the menu exits or disconnects, the session process detaches from the page. The same Pulse build at the same location can rejoin this session. Use **Show usage in composer** to hide the display and stop queries. Updates, a move to a different path, an unavailable session process or a lost pipe can require a new manual connection. Automatic retries never start or terminate the desktop.
+
+PulseGuard separately holds duplicate descriptors until ChatGPT closes. It does not read or relay page data. Some desktop runtimes may quit if all pipe holders disappear. Avoid force-stopping these processes while working. To end the session, quit ChatGPT normally.
 
 ## Optional compressed history
 
