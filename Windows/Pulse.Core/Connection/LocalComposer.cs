@@ -16,6 +16,8 @@ internal sealed class LocalComposer : IDisposable
     readonly byte[] replyBuffer = new byte[65536];
     string? selected;
     int sequence;
+    int toolbarMisses;
+    bool revoked;
 
     public LocalComposer(IDesktop desktop, Endpoint host)
     {
@@ -35,7 +37,11 @@ internal sealed class LocalComposer : IDisposable
 
     void Verify()
     {
-        if (!desktop.Owns(host)) throw new IOException("Desktop changed");
+        // A transient ownership mismatch invalidates the entire registration,
+        // including cleanup. Only a fresh process scan may authorize more I/O.
+        if (!revoked && desktop.Owns(host)) return;
+        revoked = true;
+        throw new IOException("Desktop changed");
     }
 
     async Task<List<string>> ListAsync(CancellationToken token)
@@ -94,13 +100,22 @@ internal sealed class LocalComposer : IDisposable
     {
         var pages = await ListAsync(token);
         foreach (var page in sockets.Keys.Except(pages).ToArray()) Close(page);
+        // Try the last window first. A suspended renderer must leave part of
+        // the probe budget for every other window, even at the 24-page cap.
+        if (selected != null && pages.Remove(selected)) pages.Insert(0, selected);
         string? choice = null, title = null;
         bool failed = false;
         foreach (var page in pages)
         {
             JsonElement result;
-            try { result = await EvaluateAsync(page, ComposerDisplay.Probe, token); }
-            catch (Exception e) when (Recoverable(e) && !token.IsCancellationRequested)
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            // Let the last candidate use the remaining deadline only if there
+            // isn't already a usable selection to protect. Give the previously
+            // selected renderer enough time even when many peers are suspended.
+            if (page != pages[^1] || choice != null)
+                limit.CancelAfter(Math.Clamp(850 / pages.Count, page == selected ? 200 : 1, 350));
+            try { result = await EvaluateAsync(page, ComposerDisplay.Probe, limit.Token); }
+            catch (Exception e) when (!revoked && Recoverable(e) && !token.IsCancellationRequested)
             {
                 failed = true;
                 Close(page);
@@ -120,7 +135,13 @@ internal sealed class LocalComposer : IDisposable
             }
             if (active) break;
         }
-        if (choice != selected) await ClearAsync(token);
+        if (choice != selected)
+        {
+            toolbarMisses = 0;
+            using var cleanup = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cleanup.CancelAfter(250);
+            await ClearAsync(cleanup.Token);
+        }
         selected = choice;
         if (choice == null && failed) throw new IOException("No available page");
         return title;
@@ -130,11 +151,14 @@ internal sealed class LocalComposer : IDisposable
     {
         if (selected == null) return LinkState.NoPage;
         var reply = await EvaluateAsync(selected, ComposerDisplay.Paint(value), token);
-        return (reply.ValueKind == JsonValueKind.String ? reply.GetString() : null) switch {
+        var status = reply.ValueKind == JsonValueKind.String ? reply.GetString() : null;
+        const int threshold = 8;
+        toolbarMisses = status == "noToolbar" ? Math.Min(threshold, toolbarMisses + 1) : 0;
+        return status switch {
             "visible" => LinkState.Connected,
             "noSpace" => LinkState.NoSpace,
             "editing" => LinkState.Editing,
-            "noToolbar" => LinkState.NoToolbar,
+            "noToolbar" => toolbarMisses == threshold ? LinkState.UnrecognizedToolbar : LinkState.NoToolbar,
             _ => throw new InvalidDataException()
         };
     }

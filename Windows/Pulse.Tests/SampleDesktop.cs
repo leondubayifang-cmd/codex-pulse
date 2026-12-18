@@ -15,6 +15,8 @@ sealed class SampleDesktop : IAsyncDisposable
     readonly Task work;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
     public volatile string[] Pages = [];
+    public volatile string[] StalledPages = [];
+    public volatile int ProbeDelay;
     public volatile string Focused = "", Result = "visible", Cleared = "", LastPaint = "", Script = "";
     public volatile bool Drop, Redirect, Stall, RedirectSocket, Hidden;
     public int Unexpected, Paints;
@@ -92,12 +94,15 @@ sealed class SampleDesktop : IAsyncDisposable
                     count += frame.Count;
                 } while (!frame.EndOfMessage);
                 using var json = JsonDocument.Parse(buffer.AsMemory(0,count));
-                if (Stall) continue;
+                if (Stall || StalledPages.Contains(page)) continue;
                 var command = json.RootElement;
                 string expression = command.GetProperty("params").GetProperty("expression").GetString()!;
                 object value;
                 if (expression.Contains("document.hasFocus()"))
+                {
+                    if (ProbeDelay > 0) await Task.Delay(ProbeDelay, token);
                     value = new { title = "Title " + page, focused = page == Focused, hidden = Hidden };
+                }
                 else if (expression.Contains("label.updatePulse"))
                 {
                     Interlocked.Increment(ref Paints);

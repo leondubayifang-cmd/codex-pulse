@@ -19,6 +19,7 @@ actor LocalComposer {
     private let transport: URLSession
     private var sockets: [URL: URLSessionWebSocketTask] = [:]
     private var selected: URL?
+    private var ownership = ComposerOwnership()
     private var sequence = 0
 
     static func verified(pid: pid_t) -> LocalComposer? {
@@ -49,7 +50,8 @@ actor LocalComposer {
     }
 
     private func verifyHost() throws {
-        guard !Task.isCancelled, pulse_desktop_owns_port(endpoint.pid, Int32(endpoint.port)) == 1
+        guard !Task.isCancelled, ownership.valid,
+              ownership.check(pulse_desktop_owns_port(endpoint.pid, Int32(endpoint.port)) == 1)
         else { throw ComposerIssue.unavailable }
     }
 
@@ -77,24 +79,42 @@ actor LocalComposer {
         do {
             let pages = try await discover()
             for url in Array(sockets.keys) where !pages.contains(url) { close(url) }
-            var choice: (url: URL, title: String)?
+            // One separate WebSocket per verified main page. Give background
+            // windows the same deadline in parallel, never N serial timeouts.
+            var windows: [URL: ComposerWindow] = [:]
             var failed = false
-            for url in pages {
-                do {
-                    let value = try await evaluate(ComposerDisplay.probe, at: url)
-                    guard let page = ComposerPage.window(value, pageCount: pages.count) else { continue }
-                    if page.focused || selected == url || choice == nil { choice = (url, page.title) }
-                    if page.focused { break }
-                } catch {
-                    failed = true
-                    close(url)
+            await withTaskGroup(of: Result<ComposerWindow?, ComposerIssue>.self) { tasks in
+                for url in pages {
+                    tasks.addTask { await self.probe(url, pageCount: pages.count) }
+                }
+                for await result in tasks {
+                    switch result {
+                    case .success(let page):
+                        if let page { windows[page.url] = page }
+                    case .failure: failed = true
+                    }
                 }
             }
+            try Task.checkCancellation()
+            guard ownership.valid else { return .failure(.unavailable) }
+            let choice = ComposerWindow.select(pages.compactMap { windows[$0] }, keeping: selected)
             if let selected, selected != choice?.url { await clear(selected) }
+            guard ownership.valid else { return .failure(.unavailable) }
             selected = choice?.url
             guard let choice else { return .failure(failed ? .unavailable : .noPage) }
             return .success(choice.title)
         } catch {
+            return .failure(.unavailable)
+        }
+    }
+
+    private func probe(_ url: URL, pageCount: Int) async -> Result<ComposerWindow?, ComposerIssue> {
+        do {
+            let value = try await evaluate(ComposerDisplay.probe, at: url)
+            guard let page = ComposerPage.window(value, pageCount: pageCount) else { return .success(nil) }
+            return .success(ComposerWindow(url: url, title: page.title, focused: page.focused))
+        } catch {
+            close(url)
             return .failure(.unavailable)
         }
     }

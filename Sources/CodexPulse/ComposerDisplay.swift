@@ -5,7 +5,7 @@ import PulseCore
 /// set of display operations. Every operation checks the *current* document.
 enum ComposerDisplay {
     static let probe = "({title:document.title, focused:document.hasFocus(), hidden:document.hidden})"
-    static let remove = "(document.querySelector('[data-codex-pulse]')?.disposePulse?.(), true)"
+    static let remove = "(()=>{document[Symbol.for('codex-pulse.composer.v2')]?.disposePulse?.();for(const node of document.querySelectorAll('[data-codex-pulse]')){node.disposePulse?.();node.remove()}return true})()"
 
     static func paint(_ metrics: InlineMetrics, script: String) throws -> String {
         let bytes = try JSONEncoder().encode(metrics)

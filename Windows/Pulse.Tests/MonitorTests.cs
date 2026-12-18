@@ -8,10 +8,11 @@ static class MonitorTests
     sealed class Host(int port) : IDesktop
     {
         public int Finds;
+        public volatile bool Available = true;
         public Endpoint? Find()
         {
             Interlocked.Increment(ref Finds);
-            return new(2, 52, port);
+            return Available ? new(2, 52, port) : null;
         }
         public bool Owns(Endpoint endpoint) => endpoint.Port == port;
     }
@@ -27,7 +28,7 @@ static class MonitorTests
             while ((await updates.Reader.ReadAsync(timeout.Token)).State != state) { }
         }
 
-        var worker = new PulseMonitor(host, _ => new("12", "9K", "88%", "caution", "live"),
+        var worker = new PulseMonitor(() => host, _ => new("12", "9K", "88%", "caution", "live"),
             data => updates.Writer.TryWrite(data), enabled:false);
         using var quit = new CancellationTokenSource();
         var run = Task.Run(() => worker.RunAsync(quit.Token));
@@ -35,9 +36,13 @@ static class MonitorTests
         if (host.Finds != 0) throw new Exception("disabled startup queried desktop");
         worker.SetEnabled(true);
         await Next(LinkState.Connected);
+        worker.Wake();
+        await Next(LinkState.Connected);
+        if (desktop.Cleared == "Test" || host.Finds != 1)
+            throw new Exception("resume tore down a healthy connection");
         worker.Refresh();
         await Next(LinkState.Connected);
-        if (host.Finds < 2) throw new Exception("resume did not revalidate");
+        if (host.Finds < 2) throw new Exception("explicit retry did not revalidate");
         worker.SetEnabled(false);
         await Next(LinkState.Disabled);
         if (desktop.Cleared != "Test") throw new Exception("disable left label");
@@ -52,7 +57,7 @@ static class MonitorTests
         int paints = desktop.Paints;
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         PulseMonitor? during = null;
-        during = new PulseMonitor(host, title =>
+        during = new PulseMonitor(() => host, title =>
         {
             if (title != null) during!.SetEnabled(false);
             return new("12", "9K", "88%", "caution", "live");
@@ -63,5 +68,27 @@ static class MonitorTests
         quitSecond.Cancel();
         await second.WaitAsync(timeout.Token);
         if (desktop.Paints != paints) throw new Exception("disabled while reading, still painted a stale frame");
+
+        // Only an activation sample can make this host available. The first
+        // activation must bypass the pending retry without polling once attached.
+        host.Available = false;
+        int samples = 0;
+        bool Activated()
+        {
+            host.Available = true;
+            return ++samples == 1;
+        }
+        using var quitWaiting = new CancellationTokenSource();
+        var waiting = new PulseMonitor(() => host, _ => new("12", "9K", "88%", "caution", "live"),
+            x => updates.Writer.TryWrite(x), true, Activated);
+        while (updates.Reader.TryRead(out _)) { }
+        var pending = Task.Run(() => waiting.RunAsync(quitWaiting.Token));
+        await Next(LinkState.WaitingForDesktop);
+        if ((await updates.Reader.ReadAsync(timeout.Token)).State != LinkState.Connected)
+            throw new Exception("activation did not bypass backoff");
+        await Next(LinkState.Connected);
+        quitWaiting.Cancel();
+        await pending.WaitAsync(timeout.Token);
+        if (samples != 1) throw new Exception("foreground sampling continued while connected");
     }
 }

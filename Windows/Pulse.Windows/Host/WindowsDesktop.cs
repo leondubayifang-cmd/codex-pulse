@@ -12,12 +12,44 @@ using System.Text;
 
 namespace Pulse.Windows;
 
+/// A hint for the waiting worker only. No hooks, window titles or input.
+/// A matching foreground PID never authorizes a connection.
+internal sealed class DesktopActivation
+{
+    private nint previous;
+
+    internal bool Changed()
+    {
+        var window = Native.GetForegroundWindow();
+        if (window == previous) return false;
+        previous = window;
+        if (window == 0 || Native.GetWindowThreadProcessId(window, out var pid) == 0) return false;
+        return WindowsDesktop.MatchesProcess(pid);
+    }
+}
+
 /// Passive discovery only. No host launches, process changes or network probes.
 /// Called on the connection worker, never from the UI thread.
 public sealed class WindowsDesktop : IDesktop
 {
+    private static readonly string[] Names = ["ChatGPT", "Codex"];
     private volatile Endpoint? verified;
     public bool IsRunning { get; private set; }
+
+    internal static bool MatchesProcess(int pid)
+    {
+        try
+        {
+            foreach (string name in Names)
+            {
+                var processes = Process.GetProcessesByName(name);
+                try { if (Array.Exists(processes, p => p.Id == pid)) return true; }
+                finally { foreach (var process in processes) process.Dispose(); }
+            }
+        }
+        catch (Exception ex) when (Unavailable(ex)) { }
+        return false;
+    }
 
     public Endpoint? Find()
     {
@@ -26,7 +58,7 @@ public sealed class WindowsDesktop : IDesktop
         {
             byte[] listeners = Native.Listeners(ipv6: false);
             Endpoint? candidate = null;
-            foreach (string name in new[] { "ChatGPT", "Codex" })
+            foreach (string name in Names)
             {
                 foreach (var process in Process.GetProcessesByName(name))
                 {

@@ -1,5 +1,16 @@
 import Foundation
 
+/// A registration cannot regain trust mid-frame after an ownership failure.
+/// Only fresh discovery constructs a new registration.
+public struct ComposerOwnership: Sendable {
+    public private(set) var valid = true
+    public init() {}
+    public mutating func check(_ verified: Bool) -> Bool {
+        valid = valid && verified
+        return valid
+    }
+}
+
 /// Construct only after checking the running desktop's signature and listener ownership.
 /// The PID participates in equality so a relaunched desktop cannot reuse stale page sockets.
 public struct LocalComposerEndpoint: Equatable, Sendable {
@@ -39,7 +50,25 @@ public struct LocalComposerEndpoint: Equatable, Sendable {
             guard socket.utf8.elementsEqual(expected.utf8), let url = URL(string: expected),
                   accepted.insert(id).inserted else { continue }
             pages.append(url)
+            guard pages.count <= 24 else { return [] }
         }
         return pages
+    }
+}
+
+/// Stable selection independent of which window finished responding first.
+public struct ComposerWindow: Equatable, Sendable {
+    public let url: URL
+    public let title: String
+    public let focused: Bool
+
+    public init(url: URL, title: String, focused: Bool) {
+        self.url = url
+        self.title = title
+        self.focused = focused
+    }
+
+    public static func select(_ windows: [Self], keeping previous: URL?) -> Self? {
+        windows.first(where: \.focused) ?? windows.first { $0.url == previous } ?? windows.first
     }
 }

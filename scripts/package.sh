@@ -10,6 +10,8 @@ iconset="$dist/Pulse.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers" "$iconset"
 install -m 755 "$bin_dir/CodexPulse" "$app/Contents/MacOS/CodexPulse"
 install -m 755 "$bin_dir/PulseGuard" "$app/Contents/Helpers/PulseGuard"
+# Remove the build machine's paths before signing the distributable binaries.
+strip -S "$app/Contents/MacOS/CodexPulse" "$app/Contents/Helpers/PulseGuard"
 codesign --force --sign - --options runtime --identifier local.codexpulse.guard "$app/Contents/Helpers/PulseGuard"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 install -m 644 Resources/Composer.js "$app/Contents/Resources/Composer.js"

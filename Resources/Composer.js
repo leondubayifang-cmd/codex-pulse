@@ -1,12 +1,21 @@
 // This function lives only in the active desktop renderer. No application or skin files are changed.
 (metrics) => {
   const selector = "[data-codex-pulse]";
-  const previous = document.querySelector(selector);
+  // Each paint runs a fresh copy of this function. Keep the owner even if
+  // a toolbar rebuild detached the label or copied its markup without its hooks.
+  const owner = Symbol.for("codex-pulse.composer.v2");
+  const previous = document[owner];
+  for (const other of document.querySelectorAll(selector)) {
+    if (other === previous) continue;
+    other.disposePulse?.();
+    other.remove();
+  }
+  const fields = '[contenteditable]:not([contenteditable=false]),textarea,input,[role=textbox]';
   const nav = name => '[data-composer-navigation-target="' + name + '"]';
   const visible = el => el.offsetWidth && el.offsetHeight &&
     !el.closest('[inert],[aria-hidden="true"]') &&
     el.checkVisibility({visibilityProperty:true,opacityProperty:true});
-  const find = () => {
+  const find = preferredRow => {
     let candidate;
     for (const footer of document.querySelectorAll("[data-composer-footer-responsive]")) {
       if (!visible(footer)) continue;
@@ -17,17 +26,17 @@
       if (!right) continue;
       const match = {footer, row, left, right};
       if (footer.contains(document.activeElement)) return match;
-      if (!candidate || previous?.parentElement === row) candidate = match;
+      if (!candidate || preferredRow === row) candidate = match;
     }
     return candidate;
   };
-  const target = metrics && find();
+  const target = metrics && find(previous?.parentElement);
   if (!target) {
     previous?.disposePulse?.();
     return "noToolbar";
   }
   const {footer, row, left, right} = target;
-  if (previous?.parentElement === row && previous.pulseStatus && previous.updatePulse?.(left, right, metrics)) {
+  if (previous?.parentElement === row && previous.pulseStatus && previous.updatePulse?.(target, metrics)) {
     return previous.pulseStatus;
   }
   previous?.disposePulse?.();
@@ -59,7 +68,16 @@
   function dispose() {
     clearTimeout(expiry);
     resize.disconnect();
+    changes.disconnect();
     label.remove();
+    if (document[owner] === label) {
+      delete document[owner];
+      // A cloned footer has no dispose hook of its own. A disconnect may
+      // leave no subsequent paint to remove that stale copy.
+      for (const copy of document.querySelectorAll(selector)) {
+        if (!copy.disposePulse) copy.remove();
+      }
+    }
   }
   function hide(reason) {
     label.style.visibility = "hidden";
@@ -67,7 +85,9 @@
     lastLayout = null;
   }
   function layout() {
-    if (!label.isConnected || !row.contains(left) || !row.contains(right)) return dispose();
+    if (!label.isConnected || label.parentElement !== row || !footer.contains(row) ||
+        !row.contains(left) || !row.contains(right)) return dispose();
+    if (!visible(footer) || !visible(left) || !visible(right)) return hide("noToolbar");
     const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
     const parent = label.offsetParent;
     const root = footer.closest("[data-codex-composer-root]") || footer.closest("[data-composer-body]");
@@ -77,7 +97,8 @@
     }
     let start = a.right, end = b.left;
     // A single-line composer can put the draft in this same row.
-    for (const field of footer.querySelectorAll('[contenteditable]:not([contenteditable=false]),textarea,input,[role=textbox]')) {
+    for (const field of footer.querySelectorAll(fields)) {
+      if (!visible(field)) continue;
       const box = field.getBoundingClientRect();
       if (box.width && box.bottom > a.top && box.top < a.bottom && box.left < end && box.right > start) {
         return hide("editing");
@@ -144,17 +165,33 @@
     label.pulseStatus = label.style.maxWidth === "0px" ? "noSpace" : "visible";
     label.style.visibility = label.pulseStatus === "visible" ? "visible" : "hidden";
   }
+  // A single-line draft can move without resizing any of the anchors.
+  // Ignore our own writes and edits inside the draft. Only a paint renews expiry.
+  const changes = new MutationObserver(records => {
+    if (records.some(({target, type}) => {
+      if (label.contains(target)) return false;
+      const field = target.closest(fields);
+      return !field || (field === target && type === "attributes");
+    })) layout();
+  });
+  changes.observe(footer, {
+    subtree:true, childList:true, attributeFilter:["class","style","hidden","aria-hidden","inert","data-composer-rows"]
+  });
   const resize = new ResizeObserver(layout);
   for (const el of [row, footer, left, right]) resize.observe(el);
+  document[owner] = label;
   label.disposePulse = dispose;
-  label.updatePulse = (l, r, value) => {
-    if (l !== left || r !== right) return false;
+  label.updatePulse = (next, value) => {
+    if (next.footer !== footer || next.row !== row || next.left !== left || next.right !== right) return false;
+    if (!label.matches(selector) || label.hidden || label.style.display !== "inline-flex" ||
+        (label.pulseStatus === "visible" && !visible(label)) ||
+        [dot, rate, turn, cache].some(el => el.parentElement !== label)) return false;
     current = value;
     clearTimeout(expiry);
     expiry = setTimeout(dispose, 7500);
     layout();
     return true;
   };
-  label.updatePulse(left, right, metrics);
+  label.updatePulse(target, metrics);
   return label.pulseStatus;
 }

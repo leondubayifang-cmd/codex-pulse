@@ -1,4 +1,4 @@
-# Codex Pulse 1.8.0
+# Codex Pulse 1.8.1
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
@@ -27,7 +27,7 @@ The build produces an ad hoc signed app for local use. To keep it, quit Pulse an
 
 1. Run a Codex task that writes local session logs. Click the waveform in the macOS menu bar.
 2. Click **Details** for the seven-day comparison, speed bands and full token breakdown. Click the pin icon to follow one session. Without a window match, Pulse normally follows the most recently active local main session.
-3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), open the desktop with the inline readout (**Open ChatGPT via Pulse…**) or quit (**Quit Codex Pulse**).
+3. Right-click the waveform to choose a session (**Follow session**), change the rate metric (**Rate metric**), choose **Open at login** or quit (**Quit Codex Pulse**).
 
 Click the sun or moon in the top right to switch the Pulse menu between light and dark. Pulse saves your choice locally without changing ChatGPT or macOS. To restore automatic appearance, right-click the waveform and select **Appearance → Follow Desktop**.
 
@@ -59,19 +59,19 @@ Pulse can place a temporary readout between permissions and the model picker wit
 
 ### Open Codex directly
 
-Right-click the waveform and enable **Show usage in composer**. New installations start with the menu only. Upgrades preserve your choice. Start Pulse and the desktop app in either order. If the signed desktop already provides a verified local connection, Pulse attaches without a restart. The menu shows **Composer connected · existing local link**. Uncheck the option to remove the readout and stop composer queries.
+New installations enable **Show usage in composer** by default. Upgrades preserve explicit choices. Right-click the waveform and uncheck this option to remove the readout and stop composer queries. Choose **Open at login** to start Pulse at sign-in. Start Pulse and the desktop app in either order. If the signed desktop already provides a verified local connection, Pulse attaches without a restart. The menu shows **Composer connected · existing local link**.
+
+For an installation in your personal Applications folder, run `"$HOME/Applications/Codex Pulse.app/Contents/MacOS/CodexPulse" --login-status` to check the login item. Use `--enable-login-item` to request registration explicitly. If the result is `approval-required`, review Login Items in System Settings. Normal launches leave this setting unchanged.
 
 Pulse verifies the running app and its local listener directly. It needs no skin utility, scans no ports and never changes launch settings. A standard launch may provide no usable connection. In that case the menu keeps working while Pulse waits.
 
 ### When there is no existing connection
 
-You can explicitly choose **Open ChatGPT via Pulse…** for a private debugging pipe. If ChatGPT is closed, click **Open and connect**. Otherwise, finish work and save drafts before choosing **Open once after quit**. Quit ChatGPT yourself with ⌘Q within two minutes. You can cancel the request in the menu.
-
-This mode opens no network port. Keep the local session process and PulseGuard running until ChatGPT closes.
+**Check composer again** only retries verification. Pulse never schedules a restart after you quit. When ChatGPT is closed, the separate **Advanced** menu still offers a manually confirmed private pipe. This mode opens no network port. Keep its session process and PulseGuard running until ChatGPT closes.
 
 ### Automatic recovery
 
-- Pulse checks again after wake and page reloads. Transient failures retry after 1, 2 and 4 seconds, then every 4 seconds. Automatic checks never start or quit the desktop app.
+- Pulse checks when the desktop launches, returns to the foreground or wakes. It remounts readings after page reloads and toolbar replacements. After eight consecutive toolbar misses, the menu shows a notice and keeps checking. Transient failures retry after 1, 2 and 4 seconds, then every 4 seconds. Automatic checks never start or quit the desktop app.
 - Reopening Pulse rechecks the local listener. Rejoining a private pipe requires the same build at the same path and the original desktop and session processes. After an update or a lost pipe, a new manual connection may be needed.
 - A sole desktop window stays ready while covered. With multiple windows, Pulse prefers the focused visible window. Drafts and narrow layouts can temporarily hide readings.
 

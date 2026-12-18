@@ -31,30 +31,22 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var bridgeTask: Task<Void, Never>?
     private var disconnectTask: Task<Void, Never>?
     private var reusingLocal = false
-    private var manualTask: Task<Void, Never>?
+    private var tickQueued = false
     private var hostPID: pid_t?
     private var windowTitle: String?
-    private var pending = PendingOpen()
     private var recovery = LinkRecovery()
     private var restoredHost: NSRunningApplication?
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    private var sessionEnded: Bool { connectionIssue == .sessionEnded }
 
     private var connectionNote: String? {
-        if pending.isArmed { return pulseText("等待你退出 ChatGPT，点按取消", "Waiting for ChatGPT to quit · click to cancel") }
         if launchTask != nil { return pulseText("正在验证并打开 ChatGPT", "Verifying and opening ChatGPT") }
         if hidden { return ComposerIssue.disabled.message }
-        if hostPID == nil { return (connectionIssue ?? .closed).message }
         if recovery.failures > 0 {
             return pulseText("正在自动恢复输入栏连接", "Reconnecting the composer")
         }
+        if recovery.toolbarMissing { return ComposerIssue.toolbarMissing.message }
+        if hostPID == nil { return (connectionIssue ?? .closed).message }
         return connectionIssue?.message
-    }
-
-    private var openTitle: String {
-        if pending.isArmed { return pulseText("取消等待", "Cancel pending launch") }
-        if hostPID != nil && !sessionEnded { return pulseText("立即重连输入栏", "Retry composer now") }
-        return pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…")
     }
 
     override init() {
@@ -64,8 +56,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         store = SessionStore(home: home)
         appearanceReader = DesktopAppearanceReader(home: home)
         super.init()
-        // Preserve explicit previous settings. A clean installation starts in menu-only mode.
-        preferences.register(defaults: ["barHidden": true])
+        // Follow the desktop on first use. An explicit opt-out always wins.
+        preferences.register(defaults: ["barHidden": false])
     }
 
     private var lockedID: String? { preferences.string(forKey: "lockedSession") }
@@ -74,8 +66,14 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyAppearance(desktopAppearance)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake(_:)),
-            name: NSWorkspace.didWakeNotification, object: nil)
+        let events = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            events.addObserver(self, selector: #selector(didWake(_:)), name: event, object: nil)
+        }
+        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didActivateApplicationNotification,
+                      NSWorkspace.didTerminateApplicationNotification] {
+            events.addObserver(self, selector: #selector(desktopChanged(_:)), name: event, object: nil)
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
         if let button = item.button {
@@ -100,11 +98,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         timer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         historyTask?.cancel()
-        pending.cancel()
         launchTask?.cancel()
-        manualTask?.cancel()
+        bridgeTask?.cancel()
         Task {
-            await manualTask?.value
             await launchTask?.value
             await poll?.value
             await bridgeTask?.value
@@ -116,7 +112,29 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private var statusTip: String {
-        pulseText("Codex Pulse · 点击查看用量，右键打开选项", "Codex Pulse · Click for usage, right-click for options")
+        let state = connectionNote ?? pulseText("输入栏已连接", "Composer connected")
+        return "Codex Pulse · " + state
+    }
+
+    // Optional local startup diagnosis. No titles, port numbers or usage records.
+    private var reportStartup = CommandLine.arguments.contains("--report-connection")
+    private var reportedStatus: String?
+    private func reportConnection(_ issue: ComposerIssue?) {
+        guard reportStartup else { return }
+        let link = reusingLocal ? "existing" : (hostPID == nil ? "waiting" : "private")
+        let state = issue?.rawValue ?? "visible"
+        let login = LoginItemCommand.label(SMAppService.mainApp.status)
+        let result = "connection=\(link) composer=\(state) login=\(login)\n"
+        guard reportedStatus != result else { return }
+        reportedStatus = result
+        try? FileHandle.standardOutput.write(contentsOf: Data(result.utf8))
+        if issue == nil { reportStartup = false }
+    }
+
+    // Coalesce a wake, activation and any in-flight journal read into one prompt refresh.
+    private func requestTick() {
+        guard !isTerminating else { return }
+        if poll != nil { tickQueued = true } else { tick() }
     }
 
     @objc private func tick() {
@@ -124,11 +142,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let restoredHost, restoredHost.isTerminated {
             endSession(restoredHost.processIdentifier)
         }
-        if pending.isArmed && pending.consumeIfReady(running: hostPID != nil || DesktopLaunch.alreadyRunning, now: Date()) {
-            launchDesktop()
-        }
         poll = Task {
-            defer { poll = nil }
+            defer {
+                poll = nil
+                if tickQueued {
+                    tickQueued = false
+                    tick()
+                }
+            }
             let title = hidden ? nil : windowTitle
             let chosen = lockedID
             let now = Date()
@@ -146,30 +167,41 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func didWake(_ notification: Notification) {
-        recovery.reset()
-        if let pid = hostPID, !hidden, !sessionEnded {
-            retrySession(pid)
-        } else { tick() }
+        guard !hidden, !isTerminating else { return }
+        recovery.expedite()
+        requestTick()
     }
 
-    private func endSession(_ pid: pid_t) {
-        guard hostPID == pid else { return }
+    @objc private func desktopChanged(_ notification: Notification) {
+        guard !isTerminating, !hidden,
+              let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == DesktopIdentity.identifier else { return }
+        if notification.name == NSWorkspace.didTerminateApplicationNotification {
+            if app.processIdentifier == hostPID { endSession(app.processIdentifier) }
+        } else if hostPID == nil || recovery.failures > 0 {
+            recovery.expedite()
+        }
+        requestTick()
+    }
+
+    private func clearHost() {
         hostPID = nil
         restoredHost = nil
         reusingLocal = false
         windowTitle = nil
-        connectionIssue = .closed
-        recovery.reset()
-        Task { await composer.hostExited(pid) }
-        updateDetails()
     }
 
-    private func retrySession(_ pid: pid_t) {
-        guard hostPID == pid, !isTerminating else { return }
+    private func endSession(_ pid: pid_t) {
+        guard hostPID == pid else { return }
+        bridgeTask?.cancel()
+        clearHost()
+        connectionIssue = .closed
         recovery.reset()
-        windowTitle = nil
-        connectionIssue = .noPage
-        scheduleDisconnect()
+        Task {
+            await composer.hostExited(pid)
+            requestTick()
+        }
+        updateDetails()
     }
 
     // URLSession operations can suspend. Finish any outstanding render before
@@ -177,11 +209,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func scheduleDisconnect() {
         guard disconnectTask == nil else { return }
         let pendingFrame = bridgeTask
+        pendingFrame?.cancel()
         disconnectTask = Task {
             await pendingFrame?.value
             await composer.disconnect()
+            if reusingLocal, let pid = hostPID {
+                await composer.hostExited(pid)
+                if hostPID == pid { clearHost() }
+            }
             disconnectTask = nil
-            tick()
+            requestTick()
         }
     }
 
@@ -192,7 +229,7 @@ final class AppController: NSObject, NSApplicationDelegate {
               app.bundleIdentifier == DesktopIdentity.identifier, !app.isTerminated,
               await composer.resume(pid: pid) else { return false }
         let local = await composer.reusingLocal
-        guard !app.isTerminated, !isTerminating, hostPID == nil, launchTask == nil else {
+        guard !app.isTerminated, !isTerminating, !hidden, !Task.isCancelled, hostPID == nil, launchTask == nil else {
             await composer.hostExited(pid)
             return false
         }
@@ -200,61 +237,88 @@ final class AppController: NSObject, NSApplicationDelegate {
         restoredHost = app
         reusingLocal = local
         connectionIssue = .noPage
-        recovery.reset()
+        recovery.didAttach()
         windowTitle = nil
         updateDetails()
         return true
     }
 
-    private func recordIssue(_ issue: ComposerIssue?) async {
+    private func recordIssue(_ issue: ComposerIssue?, for pid: pid_t) async {
+        guard hostPID == pid, !hidden, !isTerminating, !Task.isCancelled else { return }
         connectionIssue = issue
-        recovery.record(issue, at: uptime)
-        if issue == .unavailable {
-            windowTitle = nil
-            // Forget stale target IDs and reopen the authenticated local channel.
-            await composer.disconnect()
-        }
+        reportConnection(issue)
+        let action = recovery.record(issue, at: uptime, local: reusingLocal)
+        guard action != .keep else { return }
+        windowTitle = nil
+        await composer.disconnect()
+        guard hostPID == pid, action == .rediscover else { return }
+        // A dead local socket must not pin discovery to a stale port. An expired
+        // private channel can also be replaced by an authorized local endpoint.
+        await composer.hostExited(pid)
+        if hostPID == pid { clearHost() }
     }
 
     // The menu must not wait for the desktop while it loads or reloads.
     private func refreshComposer(_ result: SessionReading, matching title: String?) {
-        guard !hidden, bridgeTask == nil, disconnectTask == nil, manualTask == nil,
-              launchTask == nil, !isTerminating, !pending.isArmed else { return }
-        guard let pid = hostPID else {
-            guard let pid = DesktopLaunch.existingPID,
-                  recovery.shouldProbe(pid: pid, enabled: !hidden, at: uptime) else { return }
-            bridgeTask = Task {
-                defer { bridgeTask = nil }
-                _ = await restore(pid: pid)
-            }
-            return
-        }
-        guard recovery.ready(at: uptime), !sessionEnded else { return }
+        guard !hidden, bridgeTask == nil, disconnectTask == nil, launchTask == nil,
+              !isTerminating else { return }
         let lock = lockedID
+        let pid: pid_t
+        if let current = hostPID {
+            guard recovery.ready(at: uptime) else { return }
+            pid = current
+        } else {
+            let current = DesktopLaunch.existingPID
+            guard recovery.shouldProbe(pid: current, enabled: true, at: uptime), let current else {
+                if current == nil && connectionIssue != .closed {
+                    connectionIssue = .closed
+                    updateDetails()
+                }
+                return
+            }
+            pid = current
+        }
+
         bridgeTask = Task {
-            defer { bridgeTask = nil }
+            var readNewWindow = false
+            defer {
+                bridgeTask = nil
+                updateDetails()
+                if readNewWindow && !Task.isCancelled { requestTick() }
+            }
+            if hostPID == nil {
+                guard !Task.isCancelled, !hidden, !isTerminating else { return }
+                guard await restore(pid: pid) else {
+                    if !Task.isCancelled && hostPID == nil && !hidden {
+                        connectionIssue = .waitingForConnection
+                        reportConnection(.waitingForConnection)
+                        recovery.record(.waitingForConnection, at: uptime)
+                    }
+                    return
+                }
+            }
+            guard hostPID == pid, !hidden, !Task.isCancelled else { return }
             let prepared = await composer.prepare()
-            guard !hidden, !isTerminating, hostPID == pid, lock == lockedID else { return }
+            guard !hidden, !isTerminating, !Task.isCancelled, hostPID == pid, lock == lockedID else { return }
             switch prepared {
             case .failure(let reason):
                 windowTitle = nil
-                await recordIssue(reason)
+                await recordIssue(reason, for: pid)
             case .success(let current):
                 windowTitle = current
-                // Wait one local meter tick when changing windows instead of
-                // briefly displaying the previous conversation's numbers.
+                // Match the new window before painting. Do not wait a full timer
+                // period and do not display numbers from the previous conversation.
                 if current != title && lock == nil {
-                    await composer.render(nil)
+                    if title != nil { await composer.render(nil) }
+                    readNewWindow = true
                     return
                 }
                 let metrics = InlineMetrics(snapshot: result.snapshot, totalMode: totalMode,
                                             hasSession: result.selected != nil, failed: result.errorMessage != nil,
                                             locked: lock != nil, speedGrade: speedGrade, language: .current)
                 let issue = await composer.render(metrics)
-                guard hostPID == pid, !hidden, !isTerminating else { return }
-                await recordIssue(issue)
+                await recordIssue(issue, for: pid)
             }
-            updateDetails()
         }
     }
 
@@ -310,6 +374,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func updateDetails(resize: Bool = false) {
+        if status?.button?.toolTip != statusTip { status?.button?.toolTip = statusTip }
         guard details.isShown, let detailsHost else { return }
         detailsHost.rootView = detailView()
         if resize {
@@ -389,11 +454,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: pulseText("输入栏已连接 · 复用本地连接", "Composer connected · existing local link"),
                          action: nil, keyEquivalent: "").isEnabled = false
         }
-        if launchTask == nil && (hostPID == nil || connectionIssue == .unavailable || sessionEnded || pending.isArmed) {
-            add(openTitle, action: #selector(reconnect), to: menu)
-        }
-        if reusingLocal && recovery.failures >= 3 && !pending.isArmed {
-            add(pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…"), action: #selector(confirmLaunch), to: menu)
+        if launchTask == nil && !hidden && connectionNote != nil {
+            let action = pulseText("重新检测输入栏", "Check composer again")
+            add(action, action: #selector(reconnect), to: menu)
         }
         add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
         let speeds = submenu(pulseText("速度指标", "Rate metric"), of: menu)
@@ -427,6 +490,11 @@ final class AppController: NSObject, NSApplicationDelegate {
             add(name, action: #selector(changeLanguage(_:)), to: language, checked: (choice ?? "auto") == value, value: value)
         }
         addLoginControls(to: menu)
+        // The legacy, explicitly requested private session is never a retry action.
+        if hostPID == nil && launchTask == nil && !DesktopLaunch.alreadyRunning {
+            let advanced = submenu(pulseText("高级选项", "Advanced"), of: menu)
+            add(pulseText("通过 Pulse 打开 ChatGPT…", "Open ChatGPT via Pulse…"), action: #selector(confirmLaunch), to: advanced)
+        }
         if let message = reading?.errorMessage {
             let warning = menu.addItem(withTitle: message, action: nil, keyEquivalent: "")
             warning.isEnabled = false
@@ -486,14 +554,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             preferences.set(false, forKey: "barHidden")
         } else {
             preferences.set(true, forKey: "barHidden")
-            pending.cancel()
             windowTitle = nil
             scheduleDisconnect()
         }
-        if !sessionEnded { connectionIssue = hidden || hostPID == nil ? nil : .noPage }
+        connectionIssue = hidden || hostPID == nil ? nil : .noPage
         recovery.reset()
         updateDetails()
-        tick()
+        requestTick()
     }
 
     @objc private func changeLanguage(_ sender: NSMenuItem) {
@@ -505,54 +572,27 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reconnect() {
-        guard launchTask == nil, manualTask == nil, !isTerminating else { return }
-        if pending.isArmed {
-            pending.cancel()
-            updateDetails()
-            return
-        }
-        if let pid = hostPID, !sessionEnded {
-            preferences.set(false, forKey: "barHidden")
-            retrySession(pid)
-            return
-        }
-        if hostPID == nil, let pid = DesktopLaunch.existingPID {
-            manualTask = Task {
-                defer { manualTask = nil }
-                await bridgeTask?.value
-                guard !isTerminating, launchTask == nil, !pending.isArmed else { return }
-                if hostPID != nil { return }
-                if await restore(pid: pid) {
-                    preferences.set(false, forKey: "barHidden")
-                    updateDetails()
-                } else if !isTerminating && hostPID == nil {
-                    confirmLaunch()
-                }
-            }
-            return
-        }
-        confirmLaunch()
+        guard launchTask == nil, !isTerminating else { return }
+        if hidden { toggleBar(); return }
+        recovery.reset()
+        windowTitle = nil
+        connectionIssue = hostPID == nil ? .waitingForConnection : .noPage
+        if hostPID != nil || bridgeTask != nil { scheduleDisconnect() }
+        else { requestTick() }
+        updateDetails()
     }
 
     @objc private func confirmLaunch() {
+        guard !DesktopLaunch.alreadyRunning else { reconnect(); return }
         details.close()
-        let running = DesktopLaunch.alreadyRunning
         let alert = NSAlert()
         alert.messageText = pulseText("通过 Pulse 打开 ChatGPT", "Open ChatGPT via Pulse")
-        let instructions = running
-            ? pulseText("先保存草稿并完成任务。选择下方操作后，请在两分钟内自行按 ⌘Q 退出 ChatGPT，Pulse 会将它重新打开一次。", "Finish tasks and save drafts first. After choosing the action below, quit ChatGPT with ⌘Q within two minutes. Pulse will reopen it once.")
-            : pulseText("打开 ChatGPT 并在输入栏显示用量。", "Open ChatGPT and show usage in the composer.")
-        let explanation = pulseText("Pulse 使用私有调试管道读取窗口标题并显示用量，不开放网络端口。仅在本次 ChatGPT 运行期间自动重连。此功能仍在试验中。", "Pulse uses a private debugging pipe to read the window title and display usage. No network port is opened. Automatic reconnection lasts only for this desktop session. This feature is experimental.")
-        alert.informativeText = instructions + "\n\n" + explanation
-        alert.addButton(withTitle: running ? pulseText("退出后打开一次", "Open once after quit") : pulseText("打开并连接", "Open and connect"))
+        alert.informativeText = pulseText("使用私有管道读取窗口标题并显示用量，不开放网络端口。连接会持续到你退出 ChatGPT。", "Pulse uses a private pipe to read the window title and show usage until you quit ChatGPT. No network port is opened.")
+        alert.addButton(withTitle: pulseText("打开并连接", "Open and connect"))
         alert.addButton(withTitle: pulseText("取消", "Cancel")).keyEquivalent = "\u{1b}"
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if running {
-            pending.arm(now: Date())
-            updateDetails()
-        } else {
-            launchDesktop()
-        }
+        let accepted = alert.runModal() == .alertFirstButtonReturn
+        guard DesktopOpen.permitted(explicitRequest: accepted, running: DesktopLaunch.alreadyRunning) else { return }
+        launchDesktop()
     }
 
     private func launchDesktop() {

@@ -41,7 +41,7 @@ internal static class ComposerDisplay
         $"((document)=>{{if(document){{return {operation}}}}})({Document})";
 
     public static string Probe => Checked("({title:document.title, focused:document.hasFocus(), hidden:document.hidden})");
-    public static string Remove => Checked("(document.querySelector('[data-codex-pulse]')?.disposePulse?.(), true)");
+    public static string Remove => Checked("(()=>{document[Symbol.for('codex-pulse.composer.v2')]?.disposePulse?.();for(const node of document.querySelectorAll('[data-codex-pulse]')){node.disposePulse?.();node.remove()}return true})()");
 
     public static string Paint(Reading r)
     {

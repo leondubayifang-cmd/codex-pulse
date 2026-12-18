@@ -11,7 +11,8 @@ public interface IDesktop
 
 public enum LinkState
 {
-    Disabled, WaitingForDesktop, WaitingForConnection, Connecting, NoPage, NoToolbar, NoSpace, Editing, Connected, Reconnecting
+    Disabled, WaitingForDesktop, WaitingForConnection, Connecting, NoPage, NoToolbar, NoSpace, Editing, Connected,
+    Reconnecting, UnrecognizedToolbar
 }
 
 public sealed record Display(Reading Reading, LinkState State);

@@ -27,6 +27,18 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     const page = await browser.newPage();
     await page.setContent(`<style>body{font:15px system-ui}button{height:28px;flex-shrink:0;padding:0}</style>
       <div hidden>${view}</div>${view}`);
+    // Track cleanup while retaining Chrome's real observer delivery.
+    await page.locator("body > section").evaluate(() => {
+      window.subscriptions = {};
+      for (const name of ["ResizeObserver", "MutationObserver"]) {
+        const active = window.subscriptions[name] = new Set();
+        window[name] = class extends window[name] {
+          observe(...args) { super.observe(...args); active.add(this); }
+          disconnect() { super.disconnect(); active.delete(this); }
+        };
+      }
+    });
+    const observers = () => page.evaluate(() => Object.values(window.subscriptions).map(set => set.size));
     const render = value => page.evaluate('(' + update + ')(' + JSON.stringify(value) + ')');
     const gap = () => page.evaluate(() => {
       const root = document.querySelector("body > section");
@@ -63,13 +75,28 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         inside(row);
         assert.equal(row.count, 1);
         assert.ok(row.clicks && row.edit === "draft" && row.text.includes("23.4"));
+        // A framework commit can replace the entire footer just as a user
+        // disables Pulse. Its clone no longer owns the original dispose hook.
+        if (zoom === 2) await page.locator("body > section").evaluate(el => el.replaceWith(el.cloneNode(true)));
         assert.equal(await invoke(fx.remove), true);
         assert.equal((await gap()).count, 0);
+        assert.deepEqual(await observers(), [0, 0], "disabled during footer replacement");
       }
       await page.locator("body > section").evaluate(el => el.style.zoom = "");
       console.log("PASS · Windows embedded composer operations at 100%, 125%, 150% and 200% CSS zoom");
     }
+    // A pre-upgrade label can have the same API and a cached "visible" status.
+    await page.locator("body > section [data-composer-leading-controls]").evaluate(controls => {
+      const old = document.createElement("span");
+      old.dataset.codexPulse = "";
+      old.textContent = "stale";
+      old.pulseStatus = "visible";
+      old.updatePulse = () => true;
+      old.disposePulse = () => old.remove();
+      controls.parentElement.append(old);
+    });
     assert.equal(await render(metrics), "visible");
+    assert.match((await gap()).text, /51\.8/, "retire the previous renderer even if it reports visible");
     // After upgrading Pulse an old label may survive in a still-open desktop renderer.
     await page.locator("[data-codex-pulse]").evaluate(label => {
       delete label.pulseStatus;
@@ -91,6 +118,32 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
       assert.ok(Math.abs(row.box.top+row.box.height/2-row.y) <= 1);
     }
     inside(full);
+    const label = page.locator("[data-codex-pulse]");
+    const footer = page.locator("body > section [data-composer-footer-responsive]");
+    await label.evaluate(el => el.remove());
+    assert.equal(await render(metrics), "visible");
+    assert.deepEqual(await observers(), [1, 1], "release the observer when only the label is removed");
+    inside(await gap());
+    await footer.evaluate(el => el.replaceWith(el.cloneNode(true)));
+    assert.equal(await render({...metrics, speed:"44.2"}), "visible");
+    assert.equal(await label.count(), 1, "remove cloned markup with no live renderer");
+    assert.match((await gap()).text, /44\.2/);
+    assert.deepEqual(await observers(), [1, 1]);
+    await footer.evaluate(el => {
+      const replacement = el.cloneNode(false);
+      replacement.append(...el.children);
+      el.replaceWith(replacement);
+    });
+    assert.equal(await render(metrics), "visible", "rebind if the row survives a footer replacement");
+    assert.deepEqual(await observers(), [1, 1]);
+    await label.evaluate(el => el.style.maxWidth = "0px");
+    assert.equal(await render(metrics), "visible");
+    assert.ok(await label.isVisible(), "a collapsed label must not reuse cached visible geometry");
+    await label.evaluate(el => { el.style.visibility = "hidden"; el.replaceChildren(); });
+    assert.equal(await render(metrics), "visible");
+    assert.ok(await label.isVisible(), "identical metrics must restore a damaged label");
+    assert.match((await gap()).text, /51\.8/);
+    inside(await gap());
     await page.locator("body > section").evaluate(root => {
       const right = root.querySelector('[data-composer-navigation-target="reasoning"]');
       const clone = right.cloneNode(true);
@@ -162,10 +215,13 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     inside(small);
     assert.match(small.text, /999K/);
     await resize(375);
+    assert.equal(await label.isVisible(), false);
     assert.equal(await render({...metrics, state:"last", speed:"999K", totalMode:true, locked:true}), "noSpace");
     assert.ok(!(await gap()).box?.width, 'hide if controls nearly touch');
     await resize(722);
     inside(await gap());
+    assert.ok(await label.isVisible(), "recover in place when the original width returns");
+    assert.equal((await gap()).text, last.text);
     await page.locator("body > section [data-composer-navigation-target=reasoning]").evaluate(el=>el.remove());
     assert.equal(await render(metrics), "noToolbar");
     assert.equal(await page.locator("[data-codex-pulse]").count(), 0, "never draw without the right anchor");
@@ -173,10 +229,33 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     await render(metrics);
     inside(await gap());
     const editor = page.locator('body > section [contenteditable]');
-    await editor.evaluate(el=>el.style.cssText='position:absolute;left:110px;bottom:4px;width:330px;height:20px');
+    // Move the field without resizing the footer, row or buttons. No new
+    // metrics arrive while the draft enters or leaves the available space.
+    const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await editor.evaluate(el => el.style.cssText='position:absolute;left:110px;bottom:4px;width:330px;height:20px;transform:translateY(-40px)');
+    await settle();
+    assert.ok(await label.isVisible());
+    await editor.evaluate(el => el.style.transform = "");
+    await settle();
+    assert.equal(await label.isVisible(), false, "hide as soon as the draft occupies the row");
     assert.equal(await render(metrics), "editing");
-    assert.equal(await page.locator('[data-codex-pulse]:visible').count(), 0, 'never paint over a single-line editor');
+    await editor.evaluate(el => el.style.visibility = "hidden");
+    await settle();
+    assert.ok(await label.isVisible(), "ignore a hidden copy of the draft");
+    await editor.evaluate(el => el.style.visibility = "");
+    await settle();
+    assert.equal(await label.isVisible(), false);
+    await editor.evaluate(el => el.style.transform = "translateY(-40px)");
+    await settle();
+    assert.ok(await label.isVisible(), "restore as soon as the draft releases the row");
+    inside(await gap());
     await editor.evaluate(el=>el.removeAttribute("style"));
+    await footer.evaluate(el => el.style.visibility = "hidden");
+    await settle();
+    assert.equal(await label.isVisible(), false, "the label must not override a hidden toolbar");
+    await footer.evaluate(el => el.style.visibility = "");
+    await settle();
+    assert.ok(await label.isVisible());
     await page.evaluate(v => document.body.insertAdjacentHTML('beforeend', v), view);
     await page.locator("body > section:last-of-type [contenteditable]").focus();
     await render(metrics);
@@ -185,9 +264,25 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     await page.locator("body > section:last-of-type").evaluate(el=>el.remove());
     await render(metrics);
     await render(null);
+    await editor.evaluate(el => el.style.width = "50%");
+    await settle();
     assert.equal((await gap()).count,0,'remove on hide');
+    assert.deepEqual(await observers(), [0, 0]);
     await render(metrics);
-    await page.waitForFunction(()=>!document.querySelector('[data-codex-pulse]'), null, {timeout:10000});
+    await label.evaluate(el => {
+      el.after(el.cloneNode(true));
+      el.disposePulse();
+    });
+    assert.equal(await label.count(), 0, "remove stale copies on disconnect with no later paint");
+    await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
+    await page.clock.pauseAt(new Date("2026-01-01T00:00:10Z"));
+    await render(metrics);
+    await page.clock.fastForward(7499);
+    await editor.evaluate(el => el.style.width = "75%");
+    assert.equal(await label.count(), 1);
+    await page.clock.fastForward(1);
+    assert.equal(await label.count(), 0, "layout changes must not renew the 7.5 second expiry");
+    assert.deepEqual(await observers(), [0, 0], "release observers on expiry");
     console.log("PASS · inline composer layout, controls, resize, remount, hide and expiry");
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode = 1; });

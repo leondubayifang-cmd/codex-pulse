@@ -23,10 +23,10 @@ internal static class Program
         bool enabled = Settings.Inline;
         using var stop = new CancellationTokenSource();
         PulseTray? tray = null;
-        var observer = new PulseMonitor(new WindowsDesktop(),
+        var observer = new PulseMonitor(() => new WindowsDesktop(),
             title => reader.Read(title, DateTimeOffset.UtcNow),
             display => app.Dispatcher.InvokeAsync(() => tray?.Update(display.Reading, display.State)),
-            enabled);
+            enabled, new DesktopActivation().Changed);
         using var icon = new PulseTray(enabled, Settings.AutoStart, Settings.Theme,
             value => { Settings.SetInline(value); observer.SetEnabled(value); },
             Settings.SetAutoStart, Settings.SetTheme, observer.Refresh, app.Shutdown);
@@ -36,14 +36,21 @@ internal static class Program
 
         void OnPower(object? sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Resume) observer.Refresh();
+            if (e.Mode == PowerModes.Resume) observer.Wake();
+        }
+        void OnSession(object? sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect
+                or SessionSwitchReason.RemoteConnect) observer.Wake();
         }
         SystemEvents.PowerModeChanged += OnPower;
+        SystemEvents.SessionSwitch += OnSession;
         var worker = Task.Run(() => observer.RunAsync(stop.Token));
         try { app.Run(); }
         finally
         {
             SystemEvents.PowerModeChanged -= OnPower;
+            SystemEvents.SessionSwitch -= OnSession;
             stop.Cancel();
             // A slow system provider must not block logout. The page also expires its own label.
             Task.WhenAny(worker, Task.Delay(1500)).GetAwaiter().GetResult();

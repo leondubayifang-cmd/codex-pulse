@@ -12,6 +12,7 @@ internal static class TrayLabels
         LinkState.Connecting => "正在连接输入栏",
         LinkState.NoPage => "等待桌面端主窗口",
         LinkState.NoToolbar => "等待可用的输入栏",
+        LinkState.UnrecognizedToolbar => "未识别输入栏，继续检测",
         LinkState.NoSpace => "输入栏空间不足，已暂时隐藏",
         LinkState.Editing => "已暂时隐藏，避免遮挡草稿",
         LinkState.Connected => "输入栏已连接",
@@ -21,7 +22,7 @@ internal static class TrayLabels
 
     public static bool MayRetry(LinkState state) => state is
         LinkState.WaitingForDesktop or LinkState.WaitingForConnection or LinkState.Reconnecting
-            or LinkState.NoPage or LinkState.NoToolbar;
+            or LinkState.NoPage or LinkState.NoToolbar or LinkState.UnrecognizedToolbar;
 
     public static (string Status, string Grade) Speed(Reading reading) => reading.State switch
     {

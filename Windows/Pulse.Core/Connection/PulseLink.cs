@@ -3,18 +3,21 @@ namespace Pulse.Core;
 // Serialized by the app's single background worker. Deadlines use monotonic milliseconds.
 public sealed class PulseLink : IAsyncDisposable
 {
-    readonly IDesktop desktop;
+    readonly Func<IDesktop> createDesktop;
     readonly Func<long> now;
     LocalComposer? active;
-    Task<Endpoint?>? discovery;
+    sealed record Scan(IDesktop Desktop, Endpoint? Endpoint);
+    readonly List<Task<Scan>> pending = [];
+    Task<Scan>? discovery;
+    long started;
     long retryAt;
     int failures;
     LinkState state = LinkState.Connecting;
 
-    public PulseLink(IDesktop desktop) : this(desktop, () => Environment.TickCount64) { }
-    internal PulseLink(IDesktop desktop, Func<long> now)
+    public PulseLink(Func<IDesktop> createDesktop) : this(createDesktop, () => Environment.TickCount64) { }
+    internal PulseLink(Func<IDesktop> createDesktop, Func<long> now)
     {
-        this.desktop = desktop;
+        this.createDesktop = createDesktop;
         this.now = now;
     }
 
@@ -24,10 +27,48 @@ public sealed class PulseLink : IAsyncDisposable
         failures = 0;
     }
 
+    internal void Recheck()
+    {
+        if (active != null) return; // PrepareAsync always verifies the current owner
+        discovery = null;
+        Reset();
+    }
+
     void Retry()
     {
         failures = Math.Min(failures + 1, 3);
         retryAt = now() + (1000 << (failures - 1));
+    }
+
+    async Task<Scan> DiscoverAsync(CancellationToken token)
+    {
+        // WMI can outlive its wait. Each lookup owns a separate verification
+        // cache so a late result cannot replace a newer process registration.
+        // Allow at most one replacement while a previous provider is stuck.
+        if (discovery != null && now() - started >= 3000)
+        {
+            if (discovery.IsCompletedSuccessfully)
+            {
+                var result = await discovery;
+                if (result.Endpoint == null || !result.Desktop.Owns(result.Endpoint)) discovery = null;
+            }
+            else if (!discovery.IsCompleted && !pending.Any(job => job != discovery && !job.IsCompleted))
+                discovery = null;
+        }
+        pending.RemoveAll(job => job != discovery && job.IsCompleted);
+        if (discovery == null)
+        {
+            if (pending.Count >= 2) throw new TimeoutException();
+            started = now();
+            discovery = Task.Run(() =>
+            {
+                var desktop = createDesktop();
+                return new Scan(desktop, desktop.Find());
+            });
+            pending.Add(discovery);
+        }
+        try { return await discovery.WaitAsync(TimeSpan.FromMilliseconds(750), token); }
+        finally { if (discovery.IsCompleted) discovery = null; }
     }
 
     public async Task<Display> TickAsync(bool enabled, bool refresh, Func<string?, Reading> read, CancellationToken token)
@@ -38,7 +79,11 @@ public sealed class PulseLink : IAsyncDisposable
             Reset();
         }
         token.ThrowIfCancellationRequested();
-        if (!enabled) return new(read(null), state = LinkState.Disabled);
+        if (!enabled)
+        {
+            discovery = null;
+            return new(read(null), state = LinkState.Disabled);
+        }
         if (now() < retryAt) return new(read(null), state);
 
         Reading? reading = null;
@@ -46,12 +91,8 @@ public sealed class PulseLink : IAsyncDisposable
         {
             if (active == null)
             {
-                // A single slow OS query must neither stall the tray nor leave an
-                // unbounded number of blocked WMI calls after a wake or retry.
-                var pending = discovery ??= Task.Run(desktop.Find);
-                Endpoint? endpoint;
-                try { endpoint = await pending.WaitAsync(TimeSpan.FromMilliseconds(750), token); }
-                finally { if (pending.IsCompleted) discovery = null; }
+                var (desktop, endpoint) = await DiscoverAsync(token);
+                token.ThrowIfCancellationRequested();
                 if (endpoint == null)
                 {
                     Retry();

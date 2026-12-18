@@ -58,6 +58,36 @@ struct LocalComposerEndpointTests {
         #expect(endpoint.pages(from: data).isEmpty)
     }
 
+    @Test func multiWindowChoiceSurvivesStaleTargetsInAnyOrder() throws {
+        let a = try #require(URL(string: prefix + "A"))
+        let b = try #require(URL(string: prefix + "B"))
+        let c = try #require(URL(string: prefix + "C"))
+        let old = ComposerWindow(url: a, title: "old", focused: false)
+        let visible = ComposerWindow(url: b, title: "visible", focused: false)
+        let active = ComposerWindow(url: c, title: "new", focused: true)
+        #expect(ComposerWindow.select([old, visible, active], keeping: a) == active)
+        #expect(ComposerWindow.select([active, old, visible], keeping: a) == active)
+        #expect(ComposerWindow.select([visible, old], keeping: a) == old)
+        #expect(ComposerWindow.select([visible], keeping: a) == visible)
+        #expect(ComposerWindow.select([], keeping: a) == nil)
+    }
+
+    @Test func limitSimultaneousPageConnections() throws {
+        let endpoint = try #require(LocalComposerEndpoint(pid: 42, port: 9341))
+        let targets = (0..<25).map { target(String($0)) }
+        let data = try JSONEncoder().encode(targets)
+        #expect(endpoint.pages(from: data).isEmpty)
+    }
+
+    @Test func failedOwnershipDuringAnyPageProbeRevokesTheEntireEndpoint() {
+        var ownership = ComposerOwnership()
+        let states = [true, false, true].map { ownership.check($0) }
+        #expect(states == [true, false, false])
+        var fresh = ComposerOwnership()
+        let verified = fresh.check(true)
+        #expect(verified)
+    }
+
     @Test func rejectsMalformedAndOversizedListsBeforeUsingAnySocket() throws {
         let endpoint = try #require(LocalComposerEndpoint(pid: 42, port: 9341))
         for body in ["", "{", "{}", "[{}]", "[null]", "[{\"id\":false}]"] {

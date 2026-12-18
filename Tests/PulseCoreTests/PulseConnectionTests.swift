@@ -15,24 +15,9 @@ struct PulseConnectionTests {
     }
 }
 
-@Test func opensOnceOnlyAfterExplicitRequestAndNormalExit() {
-    var request = PendingOpen()
-    let time = Date(timeIntervalSince1970: 500)
-    let idleAtLaunch = !request.consumeIfReady(running: false, now: time)
-    #expect(idleAtLaunch)
-    request.arm(now: time)
-    let stillWaiting = !request.consumeIfReady(running: true, now: time.addingTimeInterval(1))
-    #expect(stillWaiting)
-    let openedAfterQuit = request.consumeIfReady(running: false, now: time.addingTimeInterval(2))
-    #expect(openedAfterQuit)
-    let consumedOnce = !request.consumeIfReady(running: false, now: time.addingTimeInterval(3))
-    #expect(consumedOnce)
-    request.arm(now: time)
-    let expired = !request.consumeIfReady(running: false, now: time.addingTimeInterval(120))
-    #expect(expired)
-    #expect(!request.isArmed)
-    request.arm(now: time)
-    request.cancel()
-    let cancelled = !request.consumeIfReady(running: false, now: time.addingTimeInterval(2))
-    #expect(cancelled)
+@Test func automaticChecksAndRetriesNeverOpenTheDesktop() {
+    #expect(!DesktopOpen.permitted(explicitRequest: false, running: false))
+    #expect(!DesktopOpen.permitted(explicitRequest: false, running: true))
+    #expect(!DesktopOpen.permitted(explicitRequest: true, running: true))
+    #expect(DesktopOpen.permitted(explicitRequest: true, running: false))
 }

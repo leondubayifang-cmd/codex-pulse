@@ -9,6 +9,12 @@ internal static class Native
 {
     private const string Kernel = "kernel32.dll";
 
+    [DllImport("user32.dll")]
+    internal static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(nint window, out int pid);
+
     [DllImport(Kernel)]
     private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
 
