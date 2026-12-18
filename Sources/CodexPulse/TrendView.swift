@@ -69,26 +69,33 @@ struct TrendView: View {
             .frame(height: 48)
             .overlay {
                 if intervals.isEmpty {
-                    Text(lastRateAt == nil ? "等待速度采样" : "近两分钟没有速度采样")
+                    Text(verbatim: lastRateAt == nil
+                         ? pulseText("等待速度采样", "Waiting for speed samples")
+                         : pulseText("近两分钟没有速度采样", "No samples in the last two minutes"))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .background(.regularMaterial, in: Capsule())
                 }
             }
             HStack {
-                Text("2 分钟前")
+                Text(pulseText("2 分钟前", "2 min ago"))
                 Spacer()
-                if let peak { Text(verbatim: "峰值 \(Self.compact(peak)) tok/s") }
+                if let peak { Text(verbatim: pulseText("峰值 ", "Peak ") + Self.compact(peak) + " tok/s") }
                 Spacer()
-                Text("现在")
+                Text(pulseText("现在", "Now"))
             }
             .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .help("每段横线表示该采样区间的平均速度。超过 30 秒的采样空档留白。")
+        .help(pulseText("每段横线表示该采样区间的平均速度。超过 30 秒的采样空档留白。",
+                        "Each segment shows the interval average. Gaps longer than 30 seconds stay blank."))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(totalMode ? "最近两分钟总消耗速度" : "最近两分钟输出速度")
-        .accessibilityValue(peak.map { "共 \(intervals.count) 个样本，最高每秒 \(Self.compact($0)) token" }
-            ?? "暂无速度采样")
+        .accessibilityLabel(totalMode
+                            ? pulseText("最近两分钟总消耗速度", "Total token rate over the last two minutes")
+                            : pulseText("最近两分钟输出速度", "Output rate over the last two minutes"))
+        .accessibilityValue(peak.map {
+            pulseText("共 \(intervals.count) 个样本，最高每秒 \(Self.compact($0)) token",
+                      "Samples collected \(intervals.count), peak \(Self.compact($0)) tokens per second")
+        } ?? pulseText("暂无速度采样", "No speed samples"))
     }
 
     private static func compact(_ value: Double) -> String {

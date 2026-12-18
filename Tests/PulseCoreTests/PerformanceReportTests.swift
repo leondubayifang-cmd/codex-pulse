@@ -35,10 +35,16 @@ struct PerformanceReportTests {
         #expect(report.daily.sessions == 2 && report.daily.turns == 2)
         #expect(report.daily.todayMedian == 20)
         #expect(report.daily.firstTokenMedian == 1.2)
+        #expect(report.daily.firstTokenSessions == 2)
+        #expect(report.daily.firstTokenHistoryMedian == nil)
         #expect(report.daily.grade == .neutral)
         let other = await store.performanceReport(for: "other", now: now)
         #expect(other.effort == "low" && other.daily.sessions == 1)
         let tomorrow = await store.performanceReport(for: "one", now: now.addingTimeInterval(86400))
         #expect(tomorrow.daily.historyTurns == 2 && tomorrow.daily.turns == 0)
+        #expect(tomorrow.daily.firstTokenHistoryMedian == 1.2)
+        #expect(tomorrow.daily.firstTokenHistoryTurns == 2)
+        #expect(tomorrow.daily.firstTokenTurns == 0)
+        #expect(tomorrow.daily.firstTokenGrade == .neutral)
     }
 }

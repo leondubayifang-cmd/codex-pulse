@@ -11,7 +11,11 @@ struct ComparableTurns {
     private var sessionIDs = Set<String>()
     private var current: [(Date, Double)] = []
     private(set) var history: [Double] = []
-    private(set) var firstTokens: [Double] = []
+    private var waitSessionIDs = Set<String>()
+    private(set) var firstTokenHistory: [Double] = []
+    var firstTokenSessions: Int { waitSessionIDs.count }
+    private var waits: [(Date, Double)] = []
+    var firstTokens: [Double] { waits.sorted { $0.0 < $1.0 }.map(\.1) }
     var today: [Double] { current.sorted { $0.0 < $1.0 }.map(\.1) }
     var sessions: Int { sessionIDs.count }
 
@@ -28,7 +32,15 @@ struct ComparableTurns {
         for turn in turns {
             guard turn.start >= start, turn.start <= now, turn.model == model, turn.effort == effort,
                   seen.insert(turn.id).inserted else { continue }
-            if turn.start >= midnight, let wait = turn.firstToken { firstTokens.append(wait) }
+            // A completion can report first-token latency without usable output rates.
+            if let wait = turn.firstToken, wait.isFinite, wait >= 0 {
+                if turn.start < midnight {
+                    firstTokenHistory.append(wait)
+                } else {
+                    waits.append((turn.start, wait))
+                    waitSessionIDs.insert(sessionID)
+                }
+            }
             guard let speed = turn.speed, speed.isFinite, speed > 0 else { continue }
             if turn.start < midnight {
                 history.append(speed)

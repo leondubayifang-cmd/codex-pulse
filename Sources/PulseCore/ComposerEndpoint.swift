@@ -6,19 +6,43 @@ public struct ComposerEndpoint: Equatable, Sendable {
     // A restarted Codex can reuse the same port but needs a fresh connection.
     private let codexPID: Int32
 
-    public init?(state: Data, runningPID: Int32) {
-        struct SkinState: Decodable {
-            let session: String
-            let codexPid: Int32
-            let port: Int
+    private struct SkinState: Decodable {
+        let session: String
+        let codexPid: Int32?
+        let codexVersion: String?
+        let port: Int?
+    }
+
+    public static func resolve(enabled: Bool, hosts: [ComposerHost], state: Data?) -> Result<Self, ComposerIssue> {
+        guard enabled else { return .failure(.disabled) }
+        guard !hosts.isEmpty else { return .failure(.closed) }
+        guard let state else { return .failure(.missing) }
+        guard let skin = try? JSONDecoder().decode(SkinState.self, from: state) else { return .failure(.invalid) }
+        guard skin.session == "active" else { return .failure(.inactive) }
+        guard let pid = skin.codexPid, pid > 0, let port = skin.port, (1024...65535).contains(port)
+        else { return .failure(.invalid) }
+        let host = hosts.first { $0.pid == pid }
+        let versions = host.map { [$0] } ?? hosts
+        if let recorded = skin.codexVersion, !recorded.isEmpty,
+           versions.allSatisfy({ $0.version != nil && $0.version != recorded }) {
+            return .failure(.updated)
         }
-        guard let skin = try? JSONDecoder().decode(SkinState.self, from: state),
-              skin.session == "active", runningPID > 0, skin.codexPid == runningPID,
-              (1024...65535).contains(skin.port),
-              let listURL = URL(string: "http://127.0.0.1:\(skin.port)/json/list") else { return nil }
+        guard host != nil else { return .failure(.restarted) }
+        guard let endpoint = Self(port: port, pid: pid) else { return .failure(.invalid) }
+        return .success(endpoint)
+    }
+
+    public init?(state: Data, runningPID: Int32) {
+        let host = ComposerHost(pid: runningPID, version: nil)
+        guard case let .success(endpoint) = Self.resolve(enabled: true, hosts: [host], state: state) else { return nil }
+        self = endpoint
+    }
+
+    private init?(port: Int, pid: Int32) {
+        guard let listURL = URL(string: "http://127.0.0.1:\(port)/json/list") else { return nil }
         self.listURL = listURL
-        self.socketPrefix = "ws://127.0.0.1:\(skin.port)/devtools/page/"
-        self.codexPID = runningPID
+        self.socketPrefix = "ws://127.0.0.1:\(port)/devtools/page/"
+        self.codexPID = pid
     }
 
     public func pages(from data: Data) -> [URL] {

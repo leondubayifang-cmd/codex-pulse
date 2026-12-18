@@ -60,6 +60,28 @@ struct PerformanceJournal {
     mutating func refresh(_ url: URL) throws {
         let next = try Stamp(url)
         guard next != stamp else { return }
+        if url.pathExtension == "zst" {
+            self = Self()
+            var position: UInt64 = 0
+            var row = Row()
+            let decoder = JSONDecoder()
+            do {
+                try ArchiveReader.read(url, stamp: next) { block in
+                    if offset == 0 || sessionID != nil {
+                        scan(block, at: position, row: &row, decoder: decoder)
+                    }
+                    position += UInt64(block.count)
+                }
+            } catch is CancellationError {
+                self = Self()
+                throw CancellationError()
+            } catch {
+                // Discard even fully decoded turns on a late checksum failure.
+                self = Self()
+            }
+            stamp = next // Cache failed archives too, until the file changes.
+            return
+        }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         if let stamp {

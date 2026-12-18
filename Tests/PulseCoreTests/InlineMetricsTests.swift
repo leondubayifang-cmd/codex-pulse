@@ -11,7 +11,7 @@ struct InlineMetricsTests {
                                     failed: false, locked: true)
         let data = try JSONEncoder().encode(metrics)
         let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(payload.keys) == ["speed", "turn", "cache", "state", "totalMode", "locked", "grade"])
+        #expect(Set(payload.keys) == ["speed", "turn", "cache", "state", "totalMode", "locked", "grade", "language"])
         #expect(payload["grade"] as? String == "caution")
         #expect(payload["speed"] as? String == "7.4")
         #expect(payload["turn"] as? String == "12.3K")

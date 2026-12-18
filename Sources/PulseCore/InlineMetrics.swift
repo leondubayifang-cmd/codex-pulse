@@ -1,6 +1,7 @@
 import Foundation
 
 public struct InlineMetrics: Encodable, Equatable, Sendable {
+    public let language: PulseLanguage
     public let grade: PulseGrade
     public let speed: String
     public let turn: String
@@ -10,13 +11,14 @@ public struct InlineMetrics: Encodable, Equatable, Sendable {
     public let locked: Bool
 
     public init(snapshot: MeterSnapshot, totalMode: Bool, hasSession: Bool, failed: Bool, locked: Bool,
-                speedGrade: PulseGrade? = nil) {
+                speedGrade: PulseGrade? = nil, language: PulseLanguage = .chinese) {
+        self.language = language
         self.totalMode = totalMode
         self.locked = locked
 
         guard hasSession, !failed else {
             grade = .neutral
-            speed = failed ? "读取受限" : "等待会话"
+            speed = failed ? language.text("读取受限", "Unavailable") : language.text("等待会话", "Waiting")
             state = failed ? "error" : "waiting"
             turn = "—"
             cache = "—"
@@ -37,7 +39,7 @@ public struct InlineMetrics: Encodable, Equatable, Sendable {
             state = snapshot.rateKind == .recent ? "live" : "last"
         } else {
             grade = .neutral
-            speed = "采样中"
+            speed = language.text("采样中", "Sampling")
             state = "waiting"
         }
 

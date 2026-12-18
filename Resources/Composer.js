@@ -3,16 +3,18 @@
   const selector = "[data-codex-pulse]";
   const previous = document.querySelector(selector);
   const nav = name => '[data-composer-navigation-target="' + name + '"]';
+  const visible = el => el.offsetWidth && el.offsetHeight &&
+    !el.closest('[inert],[aria-hidden="true"]') &&
+    el.checkVisibility({visibilityProperty:true,opacityProperty:true});
   const find = () => {
     let candidate;
     for (const footer of document.querySelectorAll("[data-composer-footer-responsive]")) {
-      if (!footer.offsetWidth || footer.closest('[inert],[aria-hidden="true"]') ||
-          !footer.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
-      const left = footer.querySelector(nav("permissions"));
-      const right = footer.querySelector(nav("reasoning") + "," + nav("model"));
+      if (!visible(footer)) continue;
+      const left = Array.from(footer.querySelectorAll(nav("permissions"))).find(visible);
       const row = left?.closest("[data-composer-leading-controls]")?.parentElement;
-      if (!row || !right || !row.contains(right) || row.isContentEditable ||
-          !left.offsetWidth || !right.offsetWidth) continue;
+      if (!row || row.isContentEditable) continue;
+      const right = Array.from(row.querySelectorAll(nav("reasoning") + "," + nav("model"))).find(visible);
+      if (!right) continue;
       const match = {footer, row, left, right};
       if (footer.contains(document.activeElement)) return match;
       if (!candidate || previous?.parentElement === row) candidate = match;
@@ -22,11 +24,11 @@
   const target = metrics && find();
   if (!target) {
     previous?.disposePulse?.();
-    return false;
+    return "noToolbar";
   }
   const {footer, row, left, right} = target;
-  if (previous?.parentElement === row && previous.updatePulse?.(left, right, metrics)) {
-    return previous.style.visibility === "visible";
+  if (previous?.parentElement === row && previous.pulseStatus && previous.updatePulse?.(left, right, metrics)) {
+    return previous.pulseStatus;
   }
   previous?.disposePulse?.();
 
@@ -59,6 +61,11 @@
     resize.disconnect();
     label.remove();
   }
+  function hide(reason) {
+    label.style.visibility = "hidden";
+    label.pulseStatus = reason;
+    lastLayout = null;
+  }
   function layout() {
     if (!label.isConnected || !row.contains(left) || !row.contains(right)) return dispose();
     const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
@@ -66,23 +73,19 @@
     const root = footer.closest("[data-codex-composer-root]") || footer.closest("[data-composer-body]");
     if (!parent || !root?.contains(parent) || !a.width || !b.width ||
         Math.abs(a.top + a.height/2 - b.top - b.height/2) > 3) {
-      label.style.visibility = "hidden";
-      lastLayout = null;
-      return;
+      return hide("noToolbar");
     }
     let start = a.right, end = b.left;
     // A single-line composer can put the draft in this same row.
     for (const field of footer.querySelectorAll('[contenteditable]:not([contenteditable=false]),textarea,input,[role=textbox]')) {
       const box = field.getBoundingClientRect();
       if (box.width && box.bottom > a.top && box.top < a.bottom && box.left < end && box.right > start) {
-        label.style.visibility = "hidden";
-        lastLayout = null;
-        return;
+        return hide("editing");
       }
     }
     // Additional tools (for example a plan mode control) can narrow the gap.
     for (const el of row.querySelectorAll("button, [role=button]")) {
-      if (el === left || el === right) continue;
+      if (el === left || el === right || !visible(el)) continue;
       const box = el.getBoundingClientRect();
       if (box.width && box.bottom > a.top && box.top < a.bottom && box.right > start && box.left < end) {
         if (box.left + box.right < a.right + b.left) start = box.right;
@@ -103,13 +106,16 @@
     label.style.transform = "translate(-50%,-50%)";
     const {speed, state, locked, totalMode} = current;
     const hasRate = state === "live" || state === "last";
-    const note = (locked ? "锁定 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总速" : "");
+    const en = current.language === "en";
+    const note = en
+      ? (locked ? "Pinned " : "") + (state === "last" ? "Last " : "") + (totalMode ? "Total " : "")
+      : (locked ? "锁定 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总速" : "");
     const speedText = (note ? note + " " : "") + speed + (hasRate ? " tok/s" : "");
     // Keep the surrounding toolbar and both usage counters in the host's text color.
     const palette = {
-      caution: [dark ? "#ffb65c" : "#a04b00", "偏慢"],
-      normal:  [dark ? "#65d9ad" : "#08704d", "正常"],
-      good:    [dark ? "#81bbff" : "#075cbb", "流畅"]
+      caution: [dark ? "#ffb65c" : "#a04b00", en ? "Slow" : "偏慢"],
+      normal:  [dark ? "#65d9ad" : "#08704d", en ? "Normal" : "正常"],
+      good:    [dark ? "#81bbff" : "#075cbb", en ? "Fast" : "流畅"]
     };
     const grade = state === "live" && !totalMode && Object.hasOwn(palette, current.grade)
       ? palette[current.grade] : null;
@@ -117,9 +123,9 @@
     dot.style.color = grade?.[0] ?? (state === "error" ? "#e89736" : "inherit");
     dot.style.background = state === "live" ? "currentColor" : "transparent";
     set(rate, speedText);
-    set(turn, "本轮 " + current.turn);
-    set(cache, "缓存 " + current.cache);
-    label.setAttribute("aria-label", [grade ? speedText + " " + grade[1] : speedText, turn.textContent, "会话缓存命中率 " + current.cache].join("，"));
+    set(turn, (en ? "Turn " : "本轮 ") + current.turn);
+    set(cache, (en ? "Cache " : "缓存 ") + current.cache);
+    label.setAttribute("aria-label", [grade ? speedText + " " + grade[1] : speedText, turn.textContent, (en ? "Cache hit rate " : "会话缓存命中率 ") + current.cache].join(en ? ", " : "，"));
     label.style.maxWidth = "none";
     cache.style.display = turn.style.display = "";
     label.style.gap = "14px";
@@ -131,11 +137,12 @@
     if (label.offsetWidth > available) cache.style.display = "none";
     if (label.offsetWidth > available) turn.style.display = "none";
     if (label.offsetWidth > available && hasRate) {
-      const compact = (locked ? "锁 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总" : "");
+      const compact = en ? note : (locked ? "锁 " : "") + (state === "last" ? "上次" : "") + (totalMode ? "总" : "");
       set(rate, (compact ? compact + " " : "") + speed + "/s");
     }
     if (label.offsetWidth > available) label.style.maxWidth = "0px";
-    label.style.visibility = label.style.maxWidth === "0px" ? "hidden" : "visible";
+    label.pulseStatus = label.style.maxWidth === "0px" ? "noSpace" : "visible";
+    label.style.visibility = label.pulseStatus === "visible" ? "visible" : "hidden";
   }
   const resize = new ResizeObserver(layout);
   for (const el of [row, footer, left, right]) resize.observe(el);
@@ -149,5 +156,5 @@
     return true;
   };
   label.updatePulse(left, right, metrics);
-  return label.style.visibility === "visible";
+  return label.pulseStatus;
 }

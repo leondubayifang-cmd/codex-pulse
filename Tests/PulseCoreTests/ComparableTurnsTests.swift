@@ -40,6 +40,36 @@ struct ComparableTurnsTests {
         #expect(data.firstTokens.sorted() == [1, 3])
     }
 
+    @Test func firstTokenWaitsAreOrderedEvenWithoutRateSamples() {
+        let atNoon = calendar.startOfDay(for: now).addingTimeInterval(43_200)
+        var data = ComparableTurns(model: "astra", effort: "ultra", now: atNoon, calendar: calendar)
+        let replay = sample("latest", 90, nil, wait: 6)
+        data.include(sessionID: "chat", turns: [sample("middle", 60, nil, wait: 5), replay])
+        data.include(sessionID: "copy", turns: [replay, sample("rate-only", 120, 20)])
+        data.include(sessionID: "peer", turns: [sample("earliest", 0, nil, wait: 0)])
+        data.include(sessionID: "invalid", turns: [
+            sample("negative", 110, nil, wait: -1), sample("bad", 130, nil, wait: .infinity)
+        ])
+        #expect(data.firstTokens == [0, 5, 6])
+        #expect(data.firstTokenSessions == 2)
+        #expect(data.sessions == 1)
+    }
+
+    @Test func firstTokenHistoryExcludesReplaysOtherSettingsAndToday() {
+        var data = ComparableTurns(model: "astra", effort: "ultra", now: now, calendar: calendar)
+        let replay = sample("last", -1, nil, wait: 2)
+        data.include(sessionID: "chat", turns: [
+            sample("expired", -604801, nil, wait: 99), sample("oldest", -604800, nil, wait: 3),
+            replay, sample("new", 0, nil, wait: 1), sample("bad", -100, nil, wait: -1),
+            sample("other", -1, nil, model: "sol", wait: 16),
+            sample("lighter", -1, nil, effort: "low", wait: 12)
+        ])
+        data.include(sessionID: "copy", turns: [replay])
+        #expect(data.firstTokenHistory.sorted() == [2, 3])
+        #expect(data.firstTokens == [1])
+        #expect(data.firstTokenSessions == 1)
+    }
+
     @Test func unknownModelAndEffortMustNotPoolUnrelatedChats() {
         var data = ComparableTurns(model: "", effort: "", now: now, calendar: calendar)
         data.include(sessionID: "unknown", turns: [sample("unknown", 0, 31, model: "", effort: "")])

@@ -65,6 +65,12 @@ public struct DailySummary: Sendable, Equatable {
     public let todayMedian: Double?
     public let historyMedian: Double?
     public let firstTokenMedian: Double?
+    public let firstTokenHistoryMedian: Double?
+    public let firstTokenChangePercent: Double?
+    public let firstTokenGrade: PulseGrade
+    public let firstTokenTurns: Int
+    public let firstTokenSessions: Int
+    public let firstTokenHistoryTurns: Int
     public let changePercent: Double?
     public let turns: Int
     public let sessions: Int
@@ -72,9 +78,10 @@ public struct DailySummary: Sendable, Equatable {
     public let grade: PulseGrade
     public let thresholds: SpeedThresholds
 
-    /// Supply one median output rate per comparable turn, oldest to newest.
-    /// History excludes today so a slow start cannot lower its own baseline.
-    public init(today: [Double], sessions: Int, history: [Double], firstTokens: [Double]) {
+    /// Supply today's output rates and first-token waits (seconds) oldest to newest.
+    /// Each metric has its own session count and history excluding today.
+    public init(today: [Double], sessions: Int, history: [Double], firstTokens: [Double],
+                firstTokenSessions: Int = 0, firstTokenHistory: [Double] = []) {
         let current = today.filter(isValidTurnSpeed)
         let baseline = history.filter(isValidTurnSpeed)
         turns = current.count
@@ -82,7 +89,27 @@ public struct DailySummary: Sendable, Equatable {
         historyTurns = baseline.count
         todayMedian = median(current)
         historyMedian = median(baseline)
-        firstTokenMedian = median(firstTokens.filter { $0.isFinite && $0 >= 0 })
+        let waits = firstTokens.filter { $0.isFinite && $0 >= 0 }
+        let previousWaits = firstTokenHistory.filter { $0.isFinite && $0 >= 0 }
+        firstTokenMedian = median(waits)
+        firstTokenHistoryMedian = median(previousWaits)
+        firstTokenTurns = waits.count
+        self.firstTokenSessions = firstTokenSessions
+        firstTokenHistoryTurns = previousWaits.count
+        if let wait = firstTokenMedian, let prior = firstTokenHistoryMedian, prior > 0,
+           firstTokenHistoryTurns >= minimumHistoryTurns, firstTokenTurns >= 5, firstTokenSessions >= 2 {
+            firstTokenChangePercent = (wait - prior) / prior * 100
+            // Keep exact millisecond cutoffs inclusive after binary floating-point scaling.
+            let slow = (prior * 1.2).nextUp
+            if wait > slow {
+                firstTokenGrade = waits.suffix(3).allSatisfy { $0 > slow } ? .caution : .neutral
+            } else {
+                firstTokenGrade = wait <= (prior * 0.8).nextUp ? .good : .normal
+            }
+        } else {
+            firstTokenChangePercent = nil
+            firstTokenGrade = .neutral
+        }
         thresholds = SpeedThresholds(median: historyMedian, count: historyTurns)
 
         guard let todayMedian, let historyMedian else {

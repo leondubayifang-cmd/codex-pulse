@@ -109,6 +109,59 @@ struct PerformanceTests {
         #expect(report.grade == expected)
     }
 
+    @Test(arguments: [
+        ([4.0, 4, 4, 0, 7], PulseGrade.good),
+        ([5, 5, 5, 5, 5], .normal),
+        ([6, 6, 6, 6, 6], .normal),
+        ([7, 7, 7, 6, 7], .neutral),
+        ([3, 3, 7, 7, 8], .caution)
+    ])
+    func waitGradesUseLowerIsBetterAndRequireThreeRecentDelays(waits: [Double], expected: PulseGrade) {
+        let report = DailySummary(today: [], sessions: 0, history: [], firstTokens: waits,
+                                  firstTokenSessions: 2, firstTokenHistory: Array(repeating: 5, count: 10))
+        #expect(report.firstTokenGrade == expected)
+        #expect(report.grade == .neutral)
+    }
+
+    @Test(arguments: [(0.19, 0.228, PulseGrade.normal), (0.29, 0.232, .good)])
+    func exactMillisecondBoundariesAreInclusive(prior: Double, wait: Double, expected: PulseGrade) {
+        let report = DailySummary(today: [], sessions: 0, history: [],
+                                  firstTokens: Array(repeating: wait, count: 5), firstTokenSessions: 2,
+                                  firstTokenHistory: Array(repeating: prior, count: 10))
+        #expect(report.firstTokenGrade == expected)
+    }
+
+    @Test func waitChangeUsesMediansAndSkipsInvalidSamples() {
+        let report = DailySummary(today: [], sessions: 0, history: [], firstTokens: [0, 1, 3, 4, 90, .nan],
+                                  firstTokenSessions: 2,
+                                  firstTokenHistory: [0, 1, 1, 1, 3, 5, 6, 7, 8, 77, -1, .infinity])
+        #expect(report.firstTokenTurns == 5)
+        #expect(report.firstTokenHistoryTurns == 10)
+        #expect(report.firstTokenHistoryMedian == 4)
+        #expect(report.firstTokenChangePercent == -25)
+        #expect(report.firstTokenGrade == .good)
+    }
+
+    @Test(arguments: [(4, 2, 10), (5, 1, 10), (5, 2, 9)])
+    func insufficientWaitSamplesCannotBorrowOutputCounts(turns: Int, sessions: Int, history: Int) {
+        let report = DailySummary(today: [25, 25, 25, 25, 25], sessions: 3,
+                                  history: Array(repeating: 25, count: 10),
+                                  firstTokens: Array(repeating: 4, count: turns) + [.nan],
+                                  firstTokenSessions: sessions,
+                                  firstTokenHistory: Array(repeating: 2, count: history) + [-1])
+        #expect(report.firstTokenGrade == .neutral)
+        #expect(report.firstTokenChangePercent == nil)
+        #expect(report.grade == .normal)
+    }
+
+    @Test func zeroBaselineCannotCreateWaitPercentageOrGrade() {
+        let report = DailySummary(today: [], sessions: 0, history: [], firstTokens: [1, 1, 1, 1, 1],
+                                  firstTokenSessions: 2, firstTokenHistory: Array(repeating: 0, count: 10))
+        #expect(report.firstTokenHistoryMedian == 0)
+        #expect(report.firstTokenChangePercent == nil)
+        #expect(report.firstTokenGrade == .neutral)
+    }
+
     private func poll(_ meter: inout SpeedStabilizer, _ speed: Double?, at second: Int?,
                       session: String? = "a", kind: RateKind = .recent) -> PulseGrade {
         let date = second.map { Date(timeIntervalSince1970: Double($0)) }

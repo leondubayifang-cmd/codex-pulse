@@ -41,10 +41,16 @@ actor PerformanceIndex {
         // Prefer the original record over later forks that replay older turns.
         for url in files.keys.sorted(by: { $0.path < $1.path }) {
             guard let file = files[url], let id = file.sessionID else { continue }
-            samples.include(sessionID: id, turns: file.completed)
+            // Compressed journals contribute to the baseline only.
+            let turns = url.pathExtension == "zst"
+                ? file.completed.filter { $0.start >= cutoff && $0.start < midnight }
+                : file.completed
+            samples.include(sessionID: id, turns: turns)
         }
         let day = DailySummary(today: samples.today, sessions: samples.sessions,
-                               history: samples.history, firstTokens: samples.firstTokens)
+                               history: samples.history, firstTokens: samples.firstTokens,
+                               firstTokenSessions: samples.firstTokenSessions,
+                               firstTokenHistory: samples.firstTokenHistory)
         return PerformanceReport(model: model, effort: effort, turnNumber: active.turnNumber,
                                  daily: day, ready: true)
     }

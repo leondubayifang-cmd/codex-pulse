@@ -30,7 +30,7 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     const render = value => page.evaluate('(' + update + ')(' + JSON.stringify(value) + ')');
     const gap = () => page.evaluate(() => {
       const root = document.querySelector("body > section");
-      const rect = key => root.querySelector('[data-composer-navigation-target="'+key+'"]').getBoundingClientRect();
+      const rect = key => root.querySelector('[data-composer-navigation-target="'+key+'"]:not([hidden]):not([aria-hidden="true"])').getBoundingClientRect();
       const left = rect('permissions'), right = rect('reasoning');
       const label = root.querySelector('[data-codex-pulse]');
       const b = label?.getBoundingClientRect();
@@ -39,7 +39,13 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         edit:root.querySelector('[contenteditable]').textContent };
     });
     const before = await gap();
-    await render(metrics);
+    assert.equal(await render(metrics), "visible");
+    // After upgrading Pulse an old label may survive in a still-open desktop renderer.
+    await page.locator("[data-codex-pulse]").evaluate(label => {
+      delete label.pulseStatus;
+      label.updatePulse = () => true;
+    });
+    assert.equal(await render(metrics), "visible", "replace the old renderer after an upgrade");
     const full = await gap();
     assert.equal(full.count, 1, 'mount once, only in the visible footer');
     assert.equal(full.edit, "draft");
@@ -53,6 +59,26 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
       assert.ok(Math.abs(row.box.top+row.box.height/2-row.y) <= 1);
     }
     inside(full);
+    await page.locator("body > section").evaluate(root => {
+      const right = root.querySelector('[data-composer-navigation-target="reasoning"]');
+      const clone = right.cloneNode(true);
+      clone.hidden = true;
+      right.before(clone);
+      const left = root.querySelector('[data-composer-navigation-target="permissions"]');
+      const inert = left.cloneNode(true);
+      inert.setAttribute("aria-hidden","true");
+      inert.style.position = "absolute";
+      inert.style.visibility = "hidden";
+      left.before(inert);
+      root.querySelector("[data-composer-rows]").dataset.composerRows = "fit-controls";
+    });
+    assert.equal(await render(metrics), "visible", "skip hidden copies of controls");
+    inside(await gap());
+    await page.locator("body > section").evaluate(el=>el.querySelectorAll("button[hidden],button[aria-hidden]").forEach(b=>b.remove()));
+    assert.equal(await render({...metrics, language:"en", grade:"good"}), "visible");
+    assert.match((await gap()).text, /Turn.*31.9K.*Cache.*93%/su);
+    assert.match(await page.locator("[data-codex-pulse]").getAttribute("aria-label"), /Fast.*Cache/su);
+    await render(metrics);
     const inks = () => page.locator("[data-codex-pulse]").evaluate(el => {
       const ink = node => getComputedStyle(node).color;
       const part = text => Array.from(el.children).find(child=>child.textContent.includes(text));
@@ -96,19 +122,20 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
     assert.match(small.text, /999K/);
     await page.locator("body > section").evaluate(el=>el.style.width='375px');
     await page.waitForTimeout(120);
+    assert.equal(await render({...metrics, state:"last", speed:"999K", totalMode:true, locked:true}), "noSpace");
     assert.ok(!(await gap()).box?.width, 'hide if controls nearly touch');
     await page.locator("body > section").evaluate(el=>el.style.width='722px');
     await page.waitForTimeout(120);
     inside(await gap());
     await page.locator("body > section [data-composer-navigation-target=reasoning]").evaluate(el=>el.remove());
-    await render(metrics);
+    assert.equal(await render(metrics), "noToolbar");
     assert.equal(await page.locator("[data-codex-pulse]").count(), 0, "never draw without the right anchor");
     await page.locator("body > section").evaluate((el, v)=>el.outerHTML=v, view);
     await render(metrics);
     inside(await gap());
     const editor = page.locator('body > section [contenteditable]');
     await editor.evaluate(el=>el.style.cssText='position:absolute;left:110px;bottom:4px;width:330px;height:20px');
-    await render(metrics);
+    assert.equal(await render(metrics), "editing");
     assert.equal(await page.locator('[data-codex-pulse]:visible').count(), 0, 'never paint over a single-line editor');
     await editor.evaluate(el=>el.removeAttribute("style"));
     await page.evaluate(v => document.body.insertAdjacentHTML('beforeend', v), view);

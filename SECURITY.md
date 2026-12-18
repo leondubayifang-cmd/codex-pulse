@@ -10,7 +10,13 @@
 
 The app has no telemetry, remote account API or cloud sync. With composer display enabled, Pulse uses HTTP and WebSocket on `127.0.0.1` to reuse a running Dream Skin connection. It queries the page title and focus for session selection, then runs the bundled `Resources/Composer.js` with formatted metrics and display flags. The script checks layout and inserts a temporary label. Pulse does not start a debugger, modify the desktop app bundle or change skin files.
 
-Disable **在输入栏显示用量** in the waveform menu to disconnect. The label also expires after roughly eight seconds without updates. The menu works from local logs. If the wrong session appears, choose it under **跟踪会话** and pin it. If an update makes the connection stale, use the menu until a trusted, compatible Dream Skin session is available. Avoid exposing any debugging port to the network.
+Disable **Show usage in composer** in the waveform menu to disconnect. The label also expires after roughly eight seconds without updates. The menu works from local logs. If the wrong session appears, choose it under **Follow session** and pin it. If an update makes the connection stale, use the menu until a trusted, compatible Dream Skin session is available. Avoid exposing any debugging port to the network.
+
+## Optional integrations in 1.6
+
+- New installations use the menu bar by default. Pulse retries existing connections only when the composer option is on. A stale process or a mismatched desktop version prevents connection. The menu continues to use local logs.
+- **Retry only** does not launch Dream Skin. **Use Dream Skin…** is a separate user action. For a verified 1.5.26 bundle in /Applications, Pulse checks the code hashes and sealed resources, then requests Dream Skin’s interactive menu action. Dream Skin can reapply a theme and ask to restart ChatGPT. Save active work before confirming. Other builds must use their own menu. Pulse never passes an automatic restart option.
+- Compressed history uses an optional local zstd executable from standard system or Homebrew locations. Pulse sends a regular file to the decoder over standard input, reads up to 128 MiB of decompressed output per archive, and skips compressed inputs over 32 MiB. No uncompressed copy is saved. Neither live readings nor quota data come from these archives.
 
 ## Report an issue safely
 

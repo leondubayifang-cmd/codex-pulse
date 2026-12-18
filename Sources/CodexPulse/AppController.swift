@@ -22,7 +22,19 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var speedGrade = PulseGrade.neutral
     private var poll: Task<Void, Never>?
     private var isTerminating = false
-    private var connectionNote: String?
+    private var connectionIssue: ComposerIssue?
+    private var retryRequested = false
+    private var recovery: Process?
+
+    private var connectionNote: String? {
+        guard !hidden else { return nil }
+        if recovery != nil { return pulseText("等待 Dream Skin 确认", "Waiting for Dream Skin") }
+        return connectionIssue?.message
+    }
+
+    private var canRecover: Bool {
+        !hidden && recovery == nil && connectionIssue?.needsSkin == true
+    }
 
     override init() {
         let env = ProcessInfo.processInfo.environment
@@ -31,6 +43,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         store = SessionStore(home: home)
         appearanceReader = DesktopAppearanceReader(home: home)
         super.init()
+        // Preserve explicit previous settings. A clean installation starts in menu-only mode.
+        preferences.register(defaults: ["barHidden": true])
     }
 
     private var lockedID: String? { preferences.string(forKey: "lockedSession") }
@@ -44,7 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let icon = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Codex Pulse")
             icon?.isTemplate = true
             button.image = icon
-            button.toolTip = "Codex Pulse · 点击查看用量，右键打开选项"
+            button.toolTip = statusTip
             button.target = self
             button.action = #selector(openStatusItem)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -69,15 +83,27 @@ final class AppController: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    private var statusTip: String {
+        pulseText("Codex Pulse · 点击查看用量，右键打开选项", "Codex Pulse · Click for usage, right-click for options")
+    }
+
     @objc private func tick() {
         guard poll == nil, !isTerminating else { return }
         poll = Task {
             defer { poll = nil }
-            let hosts = NSWorkspace.shared.runningApplications.filter {
-                $0.bundleIdentifier == "com.openai.codex" || $0.bundleIdentifier == "com.openai.codex.beta"
-            }
-            let title = await composer.prepare(processIDs: hidden ? [] : hosts.map(\.processIdentifier))
-            connectionNote = !hidden && title == nil ? "等待 Dream Skin 连接 Codex" : nil
+            let enabled = !hidden
+            let hosts = enabled ? NSWorkspace.shared.runningApplications.compactMap { app -> ComposerHost? in
+                guard app.bundleIdentifier == "com.openai.codex" || app.bundleIdentifier == "com.openai.codex.beta"
+                else { return nil }
+                let version = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey:
+                    "CFBundleShortVersionString") as? String
+                return ComposerHost(pid: app.processIdentifier, version: version)
+            } : []
+            let retry = retryRequested
+            retryRequested = false
+            let prepared = await composer.prepare(hosts: hosts, enabled: enabled, retry: retry)
+            guard enabled == !hidden, !isTerminating else { return }
+            let title = try? prepared.get()
             let chosen = lockedID
             let now = Date()
             applyAppearance(await appearanceReader.current(at: now))
@@ -91,14 +117,17 @@ final class AppController: NSObject, NSApplicationDelegate {
             refreshPerformance(now: now)
             speedGrade = stabilizer.update(snapshot: result.snapshot, sessionID: result.selected?.id,
                                            thresholds: performance.daily.thresholds)
-            updateDetails(resize: resize)
-            guard title != nil else { return }
-            let metrics = InlineMetrics(snapshot: result.snapshot, totalMode: totalMode,
-                                        hasSession: result.selected != nil, failed: result.errorMessage != nil,
-                                        locked: chosen != nil, speedGrade: speedGrade)
-            if !(await composer.render(hidden ? nil : metrics)), !hidden {
-                connectionNote = "等待可用的 Codex 输入栏"
+            let hadNotice = connectionNote != nil
+            switch prepared {
+            case .failure(let reason):
+                connectionIssue = enabled ? reason : nil
+            case .success:
+                let metrics = InlineMetrics(snapshot: result.snapshot, totalMode: totalMode,
+                                            hasSession: result.selected != nil, failed: result.errorMessage != nil,
+                                            locked: chosen != nil, speedGrade: speedGrade, language: .current)
+                connectionIssue = await composer.render(hidden ? nil : metrics)
             }
+            updateDetails(resize: resize || hadNotice != (connectionNote != nil))
         }
     }
 
@@ -152,14 +181,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         let selectedID = reading?.selected?.id
         let isLocked = lockedID != nil
         return UsageDetails(snapshot: reading?.snapshot ?? MeterSnapshot(),
-                     sessionTitle: reading?.selected?.title ?? reading?.errorMessage ?? "等待本地 Codex 会话",
+                     sessionTitle: reading?.selected?.title ?? reading?.errorMessage ?? pulseText("等待本地 Codex 会话", "Waiting for a local Codex session"),
                      source: reading?.selectionSource ?? .none, locked: isLocked,
                      canPin: isLocked || selectedID != nil, isRecoveringTurn: reading?.isRecoveringTurn ?? false,
                      quotas: reading?.quotas ?? [], totalMode: totalMode,
                      performance: performance, speedGrade: speedGrade,
                      onSpeedChange: { [weak self] in self?.setSpeed(total: $0) },
                      onTogglePin: { [weak self] in self?.follow(isLocked ? nil : selectedID) },
-                     onOptions: { [weak self] in self?.showOptions() })
+                     onOptions: { [weak self] in self?.showOptions() },
+                     connectionNotice: connectionNote,
+                     onReconnect: canRecover ? { [weak self] in self?.reconnect() } : nil)
     }
 
     @objc private func openStatusItem() {
@@ -183,7 +214,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func showOptions() {
         guard let view = detailsHost?.view else { return }
-        let menu = NSMenu(title: "会话与显示选项")
+        let menu = NSMenu(title: pulseText("会话与显示选项", "Session and display"))
         populate(menu)
         let y = view.isFlipped ? CGFloat(43) : view.bounds.maxY - 43
         menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.maxX - 43, y: y), in: view)
@@ -194,7 +225,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.removeAllItems()
         menu.autoenablesItems = false
         menu.addItem(.sectionHeader(title: "Codex Pulse"))
-        let name = reading?.selected?.title ?? (lockedID != nil ? "等待已锁定的会话" : "等待本地 Codex 会话")
+        let name = reading?.selected?.title ?? (lockedID != nil ? pulseText("等待已锁定的会话", "Waiting for pinned session") : pulseText("等待本地 Codex 会话", "Waiting for a local Codex session"))
         let sessionLabel = menu.addItem(withTitle: String(name.prefix(42)), action: nil, keyEquivalent: "")
         sessionLabel.isEnabled = false
         sessionLabel.toolTip = name
@@ -208,26 +239,34 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let connectionNote {
             menu.addItem(withTitle: connectionNote, action: nil, keyEquivalent: "").isEnabled = false
         }
-        add("在输入栏显示用量", action: #selector(toggleBar), to: menu, checked: !hidden)
-        let speeds = submenu("速度指标", of: menu)
-        add("输出速度", action: #selector(chooseSpeed(_:)), to: speeds, checked: !totalMode, value: "output")
-        add("总消耗速度（输入＋输出）", action: #selector(chooseSpeed(_:)), to: speeds, checked: totalMode, value: "total")
+        if canRecover {
+            add(pulseText("恢复连接…", "Reconnect…"), action: #selector(reconnect), to: menu)
+        }
+        add(pulseText("在输入栏显示用量", "Show usage in composer"), action: #selector(toggleBar), to: menu, checked: !hidden)
+        let speeds = submenu(pulseText("速度指标", "Rate metric"), of: menu)
+        add(pulseText("输出速度", "Output speed"), action: #selector(chooseSpeed(_:)), to: speeds, checked: !totalMode, value: "output")
+        add(pulseText("总消耗速度（输入＋输出）", "Total rate (input + output)"), action: #selector(chooseSpeed(_:)), to: speeds, checked: totalMode, value: "total")
 
-        let sessions = submenu("跟踪会话", of: menu)
-        add("自动跟随", action: #selector(chooseSession(_:)), to: sessions, checked: lockedID == nil)
-            .toolTip = "优先匹配当前窗口标题，无法识别时跟随最近活跃的本地会话"
+        let sessions = submenu(pulseText("跟踪会话", "Follow session"), of: menu)
+        add(pulseText("自动跟随", "Automatic"), action: #selector(chooseSession(_:)), to: sessions, checked: lockedID == nil)
+            .toolTip = pulseText("优先匹配当前窗口标题，无法识别时跟随最近活跃的本地会话", "Match the window title or follow the latest active local session")
         if let selected = reading?.selected {
-            add("锁定当前会话", action: #selector(chooseSession(_:)), to: sessions, value: selected.id)
+            add(pulseText("锁定当前会话", "Pin current session"), action: #selector(chooseSession(_:)), to: sessions, value: selected.id)
         }
         let recent = reading?.sessions ?? []
         if !recent.isEmpty {
             sessions.addItem(.separator())
-            sessions.addItem(.sectionHeader(title: "最近会话"))
+            sessions.addItem(.sectionHeader(title: pulseText("最近会话", "Recent sessions")))
             for candidate in recent.prefix(20) {
                 let item = add(String(candidate.title.prefix(40)), action: #selector(chooseSession(_:)), to: sessions,
                                checked: lockedID == candidate.id, value: candidate.id)
                 item.toolTip = candidate.title
             }
+        }
+        let language = submenu("语言 · Language", of: menu)
+        let choice = preferences.string(forKey: "pulseLanguage")
+        for (value, name) in [("auto", pulseText("跟随系统", "System default")), ("zh", "简体中文"), ("en", "English")] {
+            add(name, action: #selector(changeLanguage(_:)), to: language, checked: (choice ?? "auto") == value, value: value)
         }
         addLoginControls(to: menu)
         if let message = reading?.errorMessage {
@@ -235,7 +274,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             warning.isEnabled = false
         }
         menu.addItem(.separator())
-        add("退出 Codex Pulse", action: #selector(quit), to: menu)
+        add(pulseText("退出 Codex Pulse", "Quit Codex Pulse"), action: #selector(quit), to: menu)
     }
 
     private func submenu(_ title: String, of parent: NSMenu) -> NSMenu {
@@ -257,11 +296,11 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func addLoginControls(to menu: NSMenu) {
         let status = SMAppService.mainApp.status
-        let item = add("登录时自动启动", action: #selector(toggleLogin), to: menu, checked: status == .enabled)
+        let item = add(pulseText("登录时自动启动", "Open at login"), action: #selector(toggleLogin), to: menu, checked: status == .enabled)
         if status == .requiresApproval {
             item.state = .mixed
-            item.toolTip = "等待系统批准；点击可取消注册"
-            add("在系统设置中批准登录项…", action: #selector(openLoginSettings), to: menu)
+            item.toolTip = pulseText("等待系统批准；点击可取消注册", "Awaiting system approval. Click to unregister.")
+            add(pulseText("在系统设置中批准登录项…", "Approve in System Settings…"), action: #selector(openLoginSettings), to: menu)
         }
     }
 
@@ -274,17 +313,82 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "登录项设置需要处理"
+            alert.messageText = pulseText("登录项设置需要处理", "Check login item settings")
             alert.informativeText = error.localizedDescription
-            alert.addButton(withTitle: "好")
-            alert.addButton(withTitle: "查看系统登录项")
+            alert.addButton(withTitle: pulseText("好", "OK"))
+            alert.addButton(withTitle: pulseText("查看系统登录项", "View login items"))
             if alert.runModal() == .alertSecondButtonReturn { openLoginSettings() }
         }
     }
 
     @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
 
-    @objc private func toggleBar() { preferences.set(!hidden, forKey: "barHidden"); tick() }
+    @objc private func toggleBar() {
+        preferences.set(!hidden, forKey: "barHidden")
+        connectionIssue = nil
+        updateDetails(resize: true)
+        tick()
+    }
+
+    @objc private func changeLanguage(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String else { return }
+        preferences.set(PulseLanguage(rawValue: value)?.rawValue, forKey: "pulseLanguage")
+        status?.button?.toolTip = statusTip
+        updateDetails(resize: true)
+        tick()
+    }
+
+    @objc private func reconnect() {
+        guard canRecover else { return }
+        details.close()
+        let alert = NSAlert()
+        let integrated = SkinRecovery.installedEntry() != nil
+        alert.messageText = connectionIssue?.message ?? pulseText("恢复连接", "Reconnect")
+        alert.informativeText = integrated
+            ? pulseText("Dream Skin 将请求重新应用当前皮肤，可能需要重启 ChatGPT。请先保存草稿并等待任务结束。只有在 Dream Skin 中确认才会重启。也可以只重试现有连接。",
+                        "Dream Skin will ask to reapply the current skin. Save drafts and finish active tasks first. A restart requires your confirmation in Dream Skin. You can also retry the existing connection.")
+            : pulseText("请在 Dream Skin 菜单栏中选择「重新应用皮肤」。如果提示重启，请先保存草稿并等待任务结束。连接恢复后，Pulse 会自动接入。没有 Dream Skin 时仍可使用菜单栏。",
+                        "Choose Reapply Skin from the Dream Skin menu. Save drafts and finish active tasks before confirming a restart. Pulse reconnects automatically. The menu works without Dream Skin.")
+        alert.addButton(withTitle: pulseText("仅重试", "Retry only"))
+        if integrated { alert.addButton(withTitle: pulseText("通过 Dream Skin 恢复…", "Use Dream Skin…")) }
+        alert.addButton(withTitle: pulseText("取消", "Cancel")).keyEquivalent = "\u{1b}"
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            retryRequested = true
+            tick()
+        } else if integrated && response == .alertSecondButtonReturn && canRecover {
+            requestSkinRepair()
+        }
+    }
+
+    /// The user explicitly requested Dream Skin's interactive menu action.
+    /// Never run a command from state.json or pass an unattended restart flag.
+    private func requestSkinRepair() {
+        guard let entry = SkinRecovery.installedEntry() else { return }
+        let process = Process()
+        process.executableURL = entry
+        process.currentDirectoryURL = entry.deletingLastPathComponent()
+        process.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.recovery = nil
+                self.retryRequested = true
+                self.updateDetails(resize: true)
+                self.tick()
+            }
+        }
+        do {
+            try process.run()
+            recovery = process
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
     @objc private func chooseSpeed(_ sender: NSMenuItem) {
         setSpeed(total: sender.representedObject as? String == "total")
     }

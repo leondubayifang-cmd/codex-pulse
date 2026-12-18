@@ -12,8 +12,7 @@ private final class LocalOnly: NSObject, URLSessionTaskDelegate {
 /// Reuse the local renderer connection that Dream Skin has already enabled.
 /// Pulse never starts the host, opens a listening port, or modifies either installation.
 actor ComposerBridge {
-    private let stateURL = URL.applicationSupportDirectory
-        .appending(path: "CodexDreamSkinStudio/state.json")
+    private let stateURL: URL
     private let client: URLSession
     private let script: String?
     private var endpoint: ComposerEndpoint?
@@ -21,16 +20,19 @@ actor ComposerBridge {
     private var selected: URL?
     private var nextDiscovery = Date.distantPast
     private var sequence = 0
+    private var lastDiscoveryFailed = false
     private static let remove = "(document.querySelector('[data-codex-pulse]')?.disposePulse?.(), true)"
 
-    init() {
+    init(stateURL: URL = URL.applicationSupportDirectory.appending(path: "CodexDreamSkinStudio/state.json"),
+         scriptURL: URL? = Bundle.main.url(forResource: "Composer", withExtension: "js")) {
+        self.stateURL = stateURL
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.connectionProxyDictionary = [:]
         client = URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
-        var url = Bundle.main.url(forResource: "Composer", withExtension: "js")
+        var url = scriptURL
         #if DEBUG
         if url == nil {
             url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -46,20 +48,34 @@ actor ComposerBridge {
     }
 
     /// Pick one renderer even when multiple windows and inactive tabs are retained.
-    func prepare(processIDs: [Int32]) async -> String? {
-        guard !processIDs.isEmpty, let data = try? Data(contentsOf: stateURL),
-              let current = processIDs.compactMap({ ComposerEndpoint(state: data, runningPID: $0) }).first,
-              script != nil else {
+    func prepare(hosts: [ComposerHost], enabled: Bool, retry: Bool = false) async -> Result<String, ComposerIssue> {
+        let data = enabled && !hosts.isEmpty ? try? Data(contentsOf: stateURL) : nil
+        let current: ComposerEndpoint
+        switch ComposerEndpoint.resolve(enabled: enabled, hosts: hosts, state: data) {
+        case .failure(let issue):
             await disconnect()
-            return nil
+            return .failure(issue)
+        case .success(let endpoint):
+            current = endpoint
         }
-        if endpoint != current {
+        guard script != nil else {
+            await disconnect()
+            return .failure(.missingScript)
+        }
+        if retry || endpoint != current {
             await disconnect()
             endpoint = current
         }
-        if sockets.isEmpty || Date() >= nextDiscovery {
-            await discover(current)
+        if Date() >= nextDiscovery {
+            if !(await discover(current)) {
+                await disconnect()
+                lastDiscoveryFailed = true
+                nextDiscovery = Date().addingTimeInterval(3)
+                endpoint = current
+                return .failure(.unavailable)
+            }
         }
+        guard !sockets.isEmpty else { return .failure(lastDiscoveryFailed ? .unavailable : .noPage) }
         var choice: (url: URL, title: String)?
         for url in Array(sockets.keys) {
             let probe = "({title:document.title, focused:document.hasFocus() && !document.hidden})"
@@ -71,20 +87,27 @@ actor ComposerBridge {
             if let selected { await clear(selected) }
             selected = choice?.url
         }
-        return choice?.title
+        guard let choice else { return .failure(.unavailable) }
+        return .success(choice.title)
     }
 
     @discardableResult
-    func render(_ metrics: InlineMetrics?) async -> Bool {
-        guard let selected, let script else { return false }
+    func render(_ metrics: InlineMetrics?) async -> ComposerIssue? {
+        guard let selected, let script else { return .unavailable }
         guard let metrics, let bytes = try? JSONEncoder().encode(metrics) else {
             await clear(selected)
-            return false
+            return nil
         }
         // Only numbers, fixed labels and display flags cross into the footer.
         let call = "(\(script)\n)(\(String(decoding: bytes, as: UTF8.self)))"
-        let result: Bool? = await evaluate(call, at: selected)
-        return result == true
+        let result: String? = await evaluate(call, at: selected)
+        switch result {
+        case "visible": return nil
+        case "noSpace": return .noSpace
+        case "editing": return .editing
+        case "noToolbar": return .noToolbar
+        default: return .unavailable
+        }
     }
 
     private func clear(_ url: URL) async {
@@ -98,13 +121,15 @@ actor ComposerBridge {
         selected = nil
         endpoint = nil
         nextDiscovery = .distantPast
+        lastDiscoveryFailed = false
     }
 
-    private func discover(_ endpoint: ComposerEndpoint) async {
+    private func discover(_ endpoint: ComposerEndpoint) async -> Bool {
         nextDiscovery = Date().addingTimeInterval(4)
         let request = URLRequest(url: endpoint.listURL, timeoutInterval: 1.5)
         guard let (data, response) = try? await client.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000 else { return }
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000 else { return false }
+        lastDiscoveryFailed = false
         let pages = Set(endpoint.pages(from: data))
         for url in Set(sockets.keys).subtracting(pages) {
             sockets.removeValue(forKey: url)?.cancel(with: .normalClosure, reason: nil)
@@ -115,6 +140,7 @@ actor ComposerBridge {
             sockets[url] = socket
             socket.resume()
         }
+        return true
     }
 
     private struct Reply<Value: Decodable>: Decodable {

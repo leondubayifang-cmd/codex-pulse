@@ -303,7 +303,7 @@ public actor SessionStore {
             lastDirectID = preferred
             quotaReader.poll()
         } catch {
-            return reading(selected: nil, error: "暂时无法读取本机会话目录")
+            return reading(selected: nil, error: pulseText("暂时无法读取本机会话目录", "Unable to read the local sessions directory"))
         }
 
         // A locked or previously indexed file may have been removed between scans.
@@ -320,7 +320,7 @@ public actor SessionStore {
         }
         guard let selected else {
             tail = nil
-            return reading(selected: nil, error: lockedID == nil ? nil : "锁定的会话当前不可用")
+            return reading(selected: nil, error: lockedID == nil ? nil : pulseText("锁定的会话当前不可用", "Pinned session unavailable"))
         }
         if tail?.url != selected.url { tail = JournalTail(url: selected.url) }
         do {
@@ -333,7 +333,7 @@ public actor SessionStore {
                 headerCache.removeValue(forKey: selected.url)
             }
             tail = nil
-            return reading(selected: nil, error: "暂时无法读取会话用量")
+            return reading(selected: nil, error: pulseText("暂时无法读取会话用量", "Unable to read session usage"))
         }
     }
 
@@ -391,7 +391,8 @@ public actor SessionStore {
                 let children = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil,
                                                                           options: [.skipsHiddenFiles])
                 let sorted = children.filter {
-                    level == 3 ? $0.pathExtension == "jsonl" && $0.lastPathComponent.hasPrefix("rollout-") :
+                    level == 3 ? $0.lastPathComponent.hasPrefix("rollout-") &&
+                        ($0.pathExtension == "jsonl" || $0.lastPathComponent.hasSuffix(".jsonl.zst")) :
                         $0.lastPathComponent.allSatisfy(\.isNumber)
                 }.sorted { $0.lastPathComponent < $1.lastPathComponent }
                 walk.append(contentsOf: sorted.map { ($0, level + 1) })
@@ -419,6 +420,16 @@ public actor SessionStore {
     private func consider(_ url: URL, keeping preferred: String?) {
         guard let stamp = try? Stamp(url) else { return }
         // Use modification dates here, not the creation folder. Older chats can be resumed today.
+        if url.pathExtension == "zst" {
+            // Archives feed only the historical index, never the live or quota readers.
+            let original = url.deletingPathExtension()
+            if !FileManager.default.fileExists(atPath: original.path) {
+                filesByDate[original] = nil
+                filesByDate[url] = stamp.modified
+            }
+            return
+        }
+        filesByDate[url.appendingPathExtension("zst")] = nil
         filesByDate[url] = stamp.modified
         quotaReader.note(url, stamp: stamp)
         if let (inode, knownID) = headerCache[url], inode == stamp.inode {
@@ -449,7 +460,7 @@ public actor SessionStore {
         if let previous = journals[key], previous.url != url, previous.stamp.modified > stamp.modified { return }
         if journals[key] == nil, let oldest { journals.removeValue(forKey: oldest.id) }
         let project = (meta["cwd"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
-        let fallback = "\(project.isEmpty ? "本地会话" : project) · \(id.suffix(8))"
+        let fallback = "\(project.isEmpty ? pulseText("本地会话", "Local session") : project) · \(id.suffix(8))"
         journals[key] = MainJournal(id: key, url: url, fallback: fallback, stamp: stamp)
     }
 

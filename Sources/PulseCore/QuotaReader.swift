@@ -13,6 +13,17 @@ public struct QuotaWindow: Equatable, Sendable {
         self.reportedAt = reportedAt
     }
 
+    public enum Freshness: Equatable, Sendable {
+        case current, stale, expired, clockSkew
+    }
+
+    public func freshness(at date: Date) -> Freshness {
+        if isExpired(at: date) { return .expired }
+        let age = date.timeIntervalSince(reportedAt)
+        if age < -60 { return .clockSkew }
+        return age >= 15 * 60 ? .stale : .current
+    }
+
     public func isExpired(at date: Date) -> Bool { resetsAt.map { $0 <= date } ?? false }
 }
 
