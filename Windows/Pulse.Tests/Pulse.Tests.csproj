@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Pulse.Windows/Tray/TrayLabels.cs" Link="TrayLabels.cs" />
+    <ProjectReference Include="../Pulse.Core/Pulse.Core.csproj" />
+    <EmbeddedResource Include="../../Resources/Info.plist" LogicalName="Mac.plist" />
+  </ItemGroup>
+</Project>

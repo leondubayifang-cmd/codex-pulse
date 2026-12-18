@@ -1,6 +1,12 @@
-# Codex Pulse 1.7.3
+# Codex Pulse 1.8.0
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
+
+## Windows 11 x64 preview
+
+The [Windows build](Windows/BUILD.md) includes a Chinese tray menu, three local metrics and automatic reconnection. The inline readout is enabled by default and requires a compatible desktop with an existing, verified local connection. A normal launch may offer none. The tray works independently. Cross-compiled, pending real Windows validation. [Windows guide in Chinese](Windows/README.zh-CN.md)
+
+## macOS
 
 See how fast Codex is responding, how many tokens a turn used, and how much input came from cache. Codex Pulse is an independent macOS menu bar app built with SwiftUI and AppKit. Use English or Simplified Chinese. Right-click the waveform and choose **语言 · Language** to override the system language.
 
@@ -8,7 +14,7 @@ See how fast Codex is responding, how many tokens a turn used, and how much inpu
 
 The menu works on its own with local Codex session logs. The optional inline readout first checks for an existing local desktop connection. All previews use fictional data.
 
-## Build and run
+## Build and run on macOS
 
 Use macOS 14 or later and a Swift 6 toolchain. Install Apple's Command Line Tools with `xcode-select --install` if needed. From the extracted source directory, run
 

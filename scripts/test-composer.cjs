@@ -39,6 +39,36 @@ const view = `<section data-codex-composer-root style="position:relative;width:7
         edit:root.querySelector('[contenteditable]').textContent };
     });
     const before = await gap();
+    if (process.argv.includes("--windows")) {
+      const { execFileSync } = require("node:child_process");
+      const lines = execFileSync("dotnet", ["run", "--project", "Windows/Pulse.Tests", "--", "--composer-fixture"],
+        { cwd: join(__dirname, ".."), encoding:"utf8" });
+      const fx = JSON.parse(lines.trim().split(/\r?\n/).pop());
+      assert.ok(fx.paint.includes(update), "both builds must ship the same renderer");
+      // Use the unmodified .NET expressions with a synthetic desktop location.
+      // This is a real HTML composer fixture, not a live Codex connection.
+      const invoke = (expr, href="app://-/index.html") => page.evaluate(
+        "((location)=>(" + expr + "))(" + JSON.stringify({
+          href, origin:"app://-", hash:new URL(href).hash, search:new URL(href).search
+        }) + ")");
+      assert.equal((await invoke(fx.probe)).hidden, false);
+      for (const suffix of ["?detached=1", "#initialRoute=%2Favatar-overlay", "#/avatar-overlay"]) {
+        assert.equal(await invoke(fx.paint,"app://-/index.html"+suffix), undefined);
+        assert.equal((await gap()).count, 0);
+      }
+      for (const zoom of [1,1.25,1.5,2]) {
+        await page.locator("body > section").evaluate((el, z) => el.style.zoom = z, zoom);
+        assert.equal(await invoke(fx.paint), "visible");
+        const row = await gap();
+        inside(row);
+        assert.equal(row.count, 1);
+        assert.ok(row.clicks && row.edit === "draft" && row.text.includes("23.4"));
+        assert.equal(await invoke(fx.remove), true);
+        assert.equal((await gap()).count, 0);
+      }
+      await page.locator("body > section").evaluate(el => el.style.zoom = "");
+      console.log("PASS · Windows embedded composer operations at 100%, 125%, 150% and 200% CSS zoom");
+    }
     assert.equal(await render(metrics), "visible");
     // After upgrading Pulse an old label may survive in a still-open desktop renderer.
     await page.locator("[data-codex-pulse]").evaluate(label => {

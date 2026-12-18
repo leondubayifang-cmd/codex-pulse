@@ -43,3 +43,9 @@ config.toml
 *.pfx
 *.cer
 *.provisionprofile
+
+# Windows build outputs
+/Windows/**/bin/
+/Windows/**/obj/
+/Windows/.vs/
+*.csproj.user

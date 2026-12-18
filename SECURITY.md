@@ -5,7 +5,13 @@
 - Local Codex journals can contain prompts, responses, file paths and tool output. Pulse processes them locally for usage events, timing, model and reasoning settings, session metadata and limits.
 - Session titles come from `session_index.jsonl` and may be visible in the menu. The app reads `config.toml` for appearance. Preferences such as a pinned session ID and a Pulse-only appearance override are stored in macOS user defaults.
 
-## Optional desktop integration
+## Windows preview
+
+Run the Windows build only if you trust it to reuse a local desktop connection. The tray reads local uncompressed usage journals and the session index. The inline option is on by default. Disable it in the tray to remove the label and stop discovery. Windows checks the signed Store package identity, current user, session, executable, process creation time and loopback listener ownership. A local WMI query reads the verified process's launch arguments. For an explicitly requested dynamic port, Pulse checks the first line of a fresh local Chromium port file. No credentials or session titles are sent to the renderer. The Windows app does not start the desktop, edit its shortcuts or enable debugging.
+
+Settings are saved under the current user's `Software\CodexPulse` registry key. Login startup is opt-in and adds a Run entry for Pulse only. Turn it off before moving or deleting the portable executable.
+
+## Optional desktop integration on macOS
 
 The menu reads local logs with no telemetry or cloud sync. Composer display is optional and off on clean installs. Enabling it authorizes automatic reuse of a local desktop connection. The debugging protocol is privileged. Only use builds you trust.
 
