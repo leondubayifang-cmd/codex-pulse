@@ -264,7 +264,10 @@ struct UsageDetails: View {
                         .lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
-                Picker(pulseText("速度指标", "Speed metric"), selection: Binding(get: { totalMode }, set: onSpeedChange)) {
+                // Swift 6.3 can crash compiling a direct actor-isolated setter here.
+                Picker(pulseText("速度指标", "Speed metric"), selection: Binding(
+                    get: { totalMode }, set: { value in onSpeedChange(value) }
+                )) {
                     Text(pulseText("输出", "Output")).tag(false)
                     Text(pulseText("总消耗", "Total")).tag(true)
                 }
