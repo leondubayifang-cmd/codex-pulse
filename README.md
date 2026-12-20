@@ -43,7 +43,7 @@ The menu works on its own with local Codex session logs. The optional inline rea
 
 ## Build and run on macOS
 
-Use macOS 14 or later with Swift 6 and Go 1.26. Install Apple's Command Line Tools with `xcode-select --install` if needed. From the extracted source directory, run
+Use macOS 14 or later with Swift 6. The engine uses Go 1.26. If Go is missing, the packaging script downloads a temporary SDK from go.dev, checks its SHA-256 digest and removes the SDK after the build. Install Apple's Command Line Tools with `xcode-select --install` if needed. From the extracted source directory, run
 
 ```sh
 ./scripts/package.sh

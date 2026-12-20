@@ -47,7 +47,7 @@ Windows 版提供通知区域卡片、三项用量读数和输入栏自动重连
 
 ## macOS 从源码安装
 
-需要 macOS 14 或更高版本、Swift 6 和 Go 1.26 工具链。若尚未安装 Apple 命令行工具，可运行 `xcode-select --install`。进入解压后的源码目录，在终端运行以下命令。
+需要 macOS 14 或更高版本和 Swift 6。统计引擎使用 Go 1.26。若找不到 Go，打包脚本会从 go.dev 下载临时工具链，核对 SHA-256，并在构建结束时删除临时工具链。若尚未安装 Apple 命令行工具，可运行 `xcode-select --install`。进入解压后的源码目录，在终端运行以下命令。
 
 ```sh
 ./scripts/package.sh
