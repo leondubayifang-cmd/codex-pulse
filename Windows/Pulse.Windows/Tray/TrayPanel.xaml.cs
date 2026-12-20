@@ -19,7 +19,11 @@ namespace Pulse.Windows;
 internal partial class TrayPanel : Window
 {
     private readonly Action<string> saveTheme;
-    private readonly string version = "Codex Pulse " + typeof(TrayPanel).Assembly.GetName().Version?.ToString(3);
+    private readonly string version = "Codex Pulse " + DashboardProtocol.Version;
+    private readonly bool zh = TrayLabels.Chinese;
+    internal event Action<bool>? DashboardRequested;
+    internal event Action<bool>? ThemeChanged;
+    internal bool Dark => dark;
     private string theme;
     private bool dark;
     private bool closing;
@@ -31,6 +35,9 @@ internal partial class TrayPanel : Window
         Action<bool> startup, Action<string> saveTheme, Action retry, Action quit)
     {
         InitializeComponent();
+        if (!zh) UseEnglish();
+        SetSummary(null, false);
+        SetUpdate(null, false);
         this.theme = theme;
         this.saveTheme = saveTheme;
         link = enabled ? LinkState.WaitingForDesktop : LinkState.Disabled;
@@ -43,6 +50,8 @@ internal partial class TrayPanel : Window
         };
         Startup.Click += (_, _) => Save(Startup, startup);
         Settings.Click += (_, _) => ShowSettings(true);
+        Overview.Click += (_, _) => OpenPage(false);
+        OpenUpdates.Click += (_, _) => OpenPage(true);
         Back.Click += (_, _) => ShowSettings(false);
         Retry.Click += (_, _) => retry();
         Quit.Click += (_, _) => quit();
@@ -64,6 +73,60 @@ internal partial class TrayPanel : Window
         };
     }
 
+    private void OpenPage(bool updates)
+    {
+        Hide();
+        DashboardRequested?.Invoke(updates);
+    }
+
+    private void UseEnglish()
+    {
+        Back.ToolTip = "Back to usage";
+        AutomationProperties.SetName(Back, "Back to usage");
+        Settings.ToolTip = "Settings";
+        AutomationProperties.SetName(Settings, "Settings");
+        SpeedLabel.Text = "Output speed";
+        SpeedCard.ToolTip = "The tray uses local logs. The composer may also estimate speed from visible output.";
+        TurnLabel.Text = "This turn";
+        TurnCard.ToolTip = "Total tokens used by model calls during this turn.";
+        CacheLabel.Text = "Cache hits";
+        CacheCard.ToolTip = "Share of cached input tokens in this conversation.";
+        TodayLabel.Text = "Today";
+        MonthLabel.Text = "This month";
+        History.ToolTip = "Estimated USD from public model rates. + means partial pricing. — means no estimate.";
+        OverviewLabel.Text = "Dashboard";
+        Retry.Content = "Retry";
+        Retry.ToolTip = "Recheck the existing connection without restarting the desktop app.";
+        Link.ToolTip = "The composer needs a verified connection. The tray works independently.";
+        Inline.Content = "Show usage in the composer";
+        Inline.ToolTip = "Only use verified local connections.";
+        Startup.Content = "Launch Pulse at sign-in";
+        AppearanceLabel.Text = "Appearance";
+        SystemTheme.Content = "System";
+        LightTheme.Content = "Light";
+        DarkTheme.Content = "Dark";
+        Quit.Content = "Quit Pulse";
+    }
+
+    internal void SetSummary(Summary? summary, bool missing)
+    {
+        Period.Text = TrayLabels.Period(summary, missing, zh);
+        (TodayTokens.Text, TodayCost.Text) = summary == null ? ("—", "—") : TrayLabels.History(summary.Today, summary.Net);
+        (MonthTokens.Text, MonthCost.Text) = summary == null ? ("—", "—") : TrayLabels.History(summary.Month, summary.Net);
+    }
+
+    internal void SetUpdate(UpdateState? state, bool missing)
+    {
+        bool available = state?.Available == true;
+        SettingsBadge.Visibility = UpdateBadge.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        Settings.ToolTip = available ? TrayLabels.Update(state, zh) : zh ? "设置" : "Settings";
+        AutomationProperties.SetName(Settings, (string)Settings.ToolTip);
+        UpdateStatus.Text = missing ? zh ? "更新不可用" : "Updates unavailable" : TrayLabels.Update(state, zh);
+        CheckMode.Text = state == null ? "" : state.Auto ? zh ? "每日自动检查" : "Daily checks"
+            : zh ? "仅手动检查" : "Manual checks";
+        OpenUpdates.Content = available ? zh ? "查看新版本" : "View release" : zh ? "更新设置" : "Update settings";
+    }
+
     private bool Save(CheckBox option, Action<bool> save)
     {
         var value = option.IsChecked == true;
@@ -83,7 +146,7 @@ internal partial class TrayPanel : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or
             InvalidOperationException or SecurityException or Win32Exception)
         {
-            VersionLabel.Text = "设置保存失败，请检查权限";
+            VersionLabel.Text = zh ? "设置保存失败，请检查权限" : "Could not save settings";
             ShowSettings(true);
             return false;
         }
@@ -108,8 +171,9 @@ internal partial class TrayPanel : Window
         }
     }
 
-    private void ApplyTheme()
+    internal void ApplyTheme()
     {
+        var previousDark = dark;
         dark = theme == "dark" || (theme == "system" && IsSystemDark());
         var highContrast = SystemParameters.HighContrast;
         Brush Color(string light, string night, Brush accessible) => highContrast ? accessible :
@@ -126,7 +190,8 @@ internal partial class TrayPanel : Window
         Resources["normal"] = Color("#08704D", "#65D9AD", text);
         Resources["good"] = Color("#075CBB", "#81BBFF", text);
         Theme.Content = dark ? "\uE706" : "\uE708";
-        Theme.ToolTip = dark ? "切换到浅色" : "切换到深色";
+        Theme.ToolTip = dark ? zh ? "切换到浅色" : "Switch to light" : zh ? "切换到深色" : "Switch to dark";
+        if (previousDark != dark) ThemeChanged?.Invoke(dark);
         AutomationProperties.SetName(Theme, (string)Theme.ToolTip);
         (theme switch { "light" => LightTheme, "dark" => DarkTheme, _ => SystemTheme }).IsChecked = true;
     }
@@ -136,8 +201,9 @@ internal partial class TrayPanel : Window
         settings = show;
         var main = show ? Visibility.Collapsed : Visibility.Visible;
         var options = show ? Visibility.Visible : Visibility.Collapsed;
-        Theme.Visibility = Settings.Visibility = SpeedCard.Visibility = Usage.Visibility = StatusRow.Visibility = main;
-        Back.Visibility = Options.Visibility = Appearance.Visibility = About.Visibility = options;
+        Theme.Visibility = Settings.Visibility = SpeedCard.Visibility = Usage.Visibility = main;
+        History.Visibility = Details.Visibility = StatusRow.Visibility = main;
+        Back.Visibility = Options.Visibility = Appearance.Visibility = Updates.Visibility = About.Visibility = options;
         RenderReadings();
         if (IsVisible) (show ? Back : Settings).Focus();
     }
@@ -153,10 +219,10 @@ internal partial class TrayPanel : Window
     private void RenderReadings()
     {
         var title = current?.Session;
-        Heading.Text = settings ? "显示设置" : string.IsNullOrWhiteSpace(title) ? "Codex Pulse"
+        Heading.Text = settings ? zh ? "设置" : "Settings" : string.IsNullOrWhiteSpace(title) ? "Codex Pulse"
             : title.ReplaceLineEndings(" ");
         if (settings) return;
-        Link.Text = TrayLabels.Link(link);
+        Link.Text = TrayLabels.Link(link, zh);
         Dot.SetResourceReference(Shape.FillProperty, link switch
         {
             LinkState.Connected => "normal", LinkState.Reconnecting => "caution", _ => "Muted"
@@ -164,19 +230,19 @@ internal partial class TrayPanel : Window
         Retry.Visibility = TrayLabels.MayRetry(link) ? Visibility.Visible : Visibility.Collapsed;
         if (current is not { } reading)
         {
-            SpeedValue.Text = "等待会话";
+            SpeedValue.Text = zh ? "等待会话" : "Waiting for a session";
             TurnValue.Text = Cache.Text = "—";
             return;
         }
 
-        var (speedStatus, grade) = TrayLabels.Speed(reading);
+        var (speedStatus, grade) = TrayLabels.Speed(reading, zh);
         SpeedStatus.Text = speedStatus;
-        (SpeedValue.Text, SpeedUnit.Text) = TrayLabels.Rate(reading);
+        (SpeedValue.Text, SpeedUnit.Text) = TrayLabels.Rate(reading, zh);
         TurnValue.Text = reading.Turn;
         TurnUnit.Text = reading.Turn == "—" ? "" : " tok";
-        TurnStatus.Text = TrayLabels.Turn(reading);
+        TurnStatus.Text = TrayLabels.Turn(reading, zh);
         Cache.Text = reading.Cache;
-        CacheStatus.Text = TrayLabels.Cache(reading);
+        CacheStatus.Text = TrayLabels.Cache(reading, zh);
         Tint(Speed, SpeedStatus, grade);
         Tint(Turn, TurnStatus, reading.TurnGrade);
         Tint(Cache, CacheStatus, reading.CacheGrade);
@@ -213,8 +279,8 @@ internal partial class TrayPanel : Window
         SetWindowPos(handle, 0, area.Left, area.Top, 0, 0, noActivateOrReorder | keepSize);
         var scale = Math.Max(1, GetDpiForWindow(handle) / 96d);
         var margin = (int)Math.Round(8 * scale);
-        Width = Math.Min(360, Math.Max(1, area.Width - 2 * margin) / scale);
-        Height = Math.Min(288, Math.Max(1, area.Height - 2 * margin) / scale);
+        Width = Math.Min(372, Math.Max(1, area.Width - 2 * margin) / scale);
+        Height = Math.Min(430, Math.Max(1, area.Height - 2 * margin) / scale);
         int w = (int)Math.Ceiling(Width * scale), h = (int)Math.Ceiling(Height * scale);
         var x = Math.Clamp(cursor.X - w / 2, area.Left + margin, Math.Max(area.Left + margin, area.Right - w - margin));
         var y = cursor.Y > area.Top + area.Height / 2 ? cursor.Y - h - margin : cursor.Y + margin;

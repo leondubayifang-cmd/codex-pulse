@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Codex Pulse" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
-        Width="360" Height="288" AllowsTransparency="True" Background="Transparent"
+        Width="372" Height="430" AllowsTransparency="True" Background="Transparent"
         Foreground="{DynamicResource Ink}" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
         FontSize="13" UseLayoutRounding="True" KeyboardNavigation.TabNavigation="Cycle">
     <Window.Resources>
@@ -102,27 +102,35 @@
     </Window.Resources>
 
     <Viewbox StretchDirection="DownOnly">
-        <Border Width="360" Height="288" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}"
+        <Border Width="372" Height="430" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}"
                 BorderThickness="1" CornerRadius="18" Padding="12,8">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="44"/>
                     <RowDefinition Height="90"/>
                     <RowDefinition Height="90"/>
+                    <RowDefinition Height="106"/>
+                    <RowDefinition Height="40"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <DockPanel Margin="0,0,0,6">
                     <Button x:Name="Back" DockPanel.Dock="Left" Visibility="Collapsed" ToolTip="返回用量"
                             AutomationProperties.Name="返回用量" FontFamily="Segoe MDL2 Assets" Content="&#xE76B;"/>
                     <Button x:Name="Settings" DockPanel.Dock="Right" ToolTip="设置" AutomationProperties.Name="设置"
-                            FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE713;"/>
+                            FontFamily="Segoe MDL2 Assets" FontSize="16">
+                        <Grid>
+                            <TextBlock Text="&#xE713;"/>
+                            <Ellipse x:Name="SettingsBadge" Fill="#FF453A" Width="8" Height="8" VerticalAlignment="Top"
+                                     HorizontalAlignment="Right" Margin="0,-2,-4,0" Visibility="Collapsed"/>
+                        </Grid>
+                    </Button>
                     <Button x:Name="Theme" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
                     <TextBlock x:Name="Heading" Margin="6,0" FontWeight="SemiBold" FontSize="14"/>
                 </DockPanel>
 
                 <Border x:Name="SpeedCard" Grid.Row="1" Style="{StaticResource Card}" ToolTip="托盘按本地日志计算输出速度。输入栏还可按回复增长估算速度。">
                     <Grid>
-                        <TextBlock Text="输出速度" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
+                        <TextBlock x:Name="SpeedLabel" Text="输出速度" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
                         <TextBlock x:Name="SpeedStatus" HorizontalAlignment="Right" VerticalAlignment="Top" FontWeight="SemiBold"/>
                         <TextBlock x:Name="Speed" FontSize="30" FontWeight="SemiBold" VerticalAlignment="Bottom">
                             <Run x:Name="SpeedValue"/><Run x:Name="SpeedUnit" FontSize="13" Foreground="{DynamicResource Muted}"/>
@@ -130,24 +138,54 @@
                     </Grid>
                 </Border>
                 <UniformGrid x:Name="Usage" Grid.Row="2" Columns="2" Margin="0,8,0,0">
-                    <Border Style="{StaticResource Card}" Margin="0,0,4,0" ToolTip="本轮所有模型调用消耗的 token 总数">
+                    <Border x:Name="TurnCard" Style="{StaticResource Card}" Margin="0,0,4,0" ToolTip="本轮所有模型调用消耗的 token 总数">
                         <Grid>
-                            <TextBlock Text="本轮用量" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
+                            <TextBlock x:Name="TurnLabel" Text="本轮用量" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
                             <TextBlock x:Name="TurnStatus" HorizontalAlignment="Right" VerticalAlignment="Top" FontSize="12"/>
                             <TextBlock x:Name="Turn" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Bottom">
                                 <Run x:Name="TurnValue"/><Run x:Name="TurnUnit" FontSize="12" Foreground="{DynamicResource Muted}"/>
                             </TextBlock>
                         </Grid>
                     </Border>
-                    <Border Style="{StaticResource Card}" Margin="4,0,0,0" ToolTip="当前会话累计缓存输入占累计输入的比例">
+                    <Border x:Name="CacheCard" Style="{StaticResource Card}" Margin="4,0,0,0" ToolTip="当前会话累计缓存输入占累计输入的比例">
                         <Grid>
-                            <TextBlock Text="缓存命中率" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
+                            <TextBlock x:Name="CacheLabel" Text="缓存命中率" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
                             <TextBlock x:Name="CacheStatus" HorizontalAlignment="Right" VerticalAlignment="Top" FontSize="12"/>
                             <TextBlock x:Name="Cache" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Bottom"/>
                         </Grid>
                     </Border>
                 </UniformGrid>
-                <DockPanel x:Name="StatusRow" Grid.Row="3" Margin="6,6,0,0">
+                <UniformGrid x:Name="History" Grid.Row="3" Columns="2" Margin="0,8,0,0"
+                             ToolTip="按本地日志和公开单价估算美元费用。+ 表示部分用量无单价，— 表示暂无估算。">
+                    <Border Style="{StaticResource Card}" Margin="0,0,4,0">
+                        <StackPanel>
+                            <TextBlock x:Name="TodayLabel" Text="今日" Style="{StaticResource MutedText}"/>
+                            <TextBlock FontWeight="SemiBold" FontSize="23" Margin="0,4,0,2">
+                                <Run x:Name="TodayTokens" Text="—"/><Run FontSize="12" Foreground="{DynamicResource Muted}" Text=" tok"/>
+                            </TextBlock>
+                            <TextBlock x:Name="TodayCost" Text="—" Foreground="{DynamicResource Muted}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Margin="4,0,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="MonthLabel" Text="本月" Style="{StaticResource MutedText}"/>
+                            <TextBlock FontWeight="SemiBold" FontSize="23" Margin="0,4,0,2">
+                                <Run x:Name="MonthTokens" Text="—"/><Run FontSize="12" Foreground="{DynamicResource Muted}" Text=" tok"/>
+                            </TextBlock>
+                            <TextBlock x:Name="MonthCost" Text="—" Foreground="{DynamicResource Muted}"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+                <DockPanel x:Name="Details" Grid.Row="4" Margin="6,5,0,0">
+                    <Button x:Name="Overview" DockPanel.Dock="Right" Foreground="{DynamicResource good}" FontWeight="SemiBold">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="OverviewLabel" Text="用量统计"/>
+                            <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="12" Text="&#xE8A7;" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="Period" Style="{StaticResource MutedText}"/>
+                </DockPanel>
+                <DockPanel x:Name="StatusRow" Grid.Row="5" Margin="6,0,0,0">
                     <Button x:Name="Retry" DockPanel.Dock="Right" Content="重试" Foreground="{DynamicResource good}"
                             ToolTip="重新检查已有的本地连接，不会重启桌面端"/>
                     <Ellipse x:Name="Dot" Height="7" Width="7" Margin="0,0,7,0"/>
@@ -163,7 +201,7 @@
                 </Border>
                 <Border x:Name="Appearance" Grid.Row="2" Style="{StaticResource Card}" Margin="0,8,0,0" Visibility="Collapsed">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Text="外观" Style="{StaticResource MutedText}" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="AppearanceLabel" DockPanel.Dock="Top" Text="外观" Style="{StaticResource MutedText}" Margin="0,0,0,8"/>
                         <Border Background="{DynamicResource Surface}" Padding="3" CornerRadius="8">
                             <UniformGrid Columns="3">
                                 <RadioButton x:Name="SystemTheme" Content="跟随系统" Tag="system"/>
@@ -173,7 +211,19 @@
                         </Border>
                     </DockPanel>
                 </Border>
-                <DockPanel x:Name="About" Grid.Row="3" Visibility="Collapsed" Margin="6,6,0,0">
+                <Border x:Name="Updates" Grid.Row="3" Style="{StaticResource Card}" Margin="0,8,0,0" Visibility="Collapsed">
+                    <StackPanel VerticalAlignment="Center">
+                        <DockPanel>
+                            <Ellipse x:Name="UpdateBadge" Width="8" Height="8" Fill="#FF453A" Margin="0,0,7,0" Visibility="Collapsed"/>
+                            <TextBlock x:Name="UpdateStatus" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,8,0,0">
+                            <Button x:Name="OpenUpdates" Foreground="{DynamicResource good}" DockPanel.Dock="Right"/>
+                            <TextBlock x:Name="CheckMode" Style="{StaticResource MutedText}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+                <DockPanel x:Name="About" Grid.Row="5" Visibility="Collapsed" Margin="6,0,0,0">
                     <Button x:Name="Quit" DockPanel.Dock="Right" Content="退出 Pulse"/>
                     <TextBlock x:Name="VersionLabel" Style="{StaticResource MutedText}"/>
                 </DockPanel>

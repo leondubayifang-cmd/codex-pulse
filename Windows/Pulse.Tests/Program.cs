@@ -1,6 +1,12 @@
 using Pulse.Tests;
 using Pulse.Core;
 
+if (args is ["--stats-fixture"])
+{
+    StatsProcessTests.Fixture();
+    return;
+}
+
 if (args is ["--composer-fixture"])
 {
     // Emit the actual assembly's narrow display operations for a synthetic browser fixture.
@@ -21,6 +27,10 @@ using (var plist = typeof(HostTests).Assembly.GetManifestResourceStream("Mac.pli
     if (mac != win) throw new Exception("Windows and macOS versions no longer match");
     Console.WriteLine($"PASS · Windows and Mac version {win}");
 }
+DashboardTests.Run();
+Console.WriteLine("PASS · summary pricing, trusted dashboard commands and confirmed updates");
+await StatsProcessTests.Run();
+Console.WriteLine("PASS · helper startup, UTF-8 pipes, ordering, EOF and missing executable");
 HostTests.Run();
 Console.WriteLine("PASS · Store identity, launch policy, loopback ownership");
 UsageTests.Run();

@@ -15,6 +15,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let store: SessionStore
     private let composer = SessionClient()
     private let details = NSPopover()
+    private let statistics = StatisticsController()
+    private let updateDot = CALayer()
     private var detailsHost: NSHostingController<UsageDetails>?
     private var status: NSStatusItem?
     private var timer: Timer?
@@ -80,11 +82,27 @@ final class AppController: NSObject, NSApplicationDelegate {
             let icon = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Codex Pulse")
             icon?.isTemplate = true
             button.image = icon
+            button.wantsLayer = true
+            updateDot.backgroundColor = NSColor.systemRed.cgColor
+            updateDot.frame = CGRect(x: button.bounds.maxX - 7, y: button.isFlipped ? 2 : button.bounds.maxY - 7, width: 5, height: 5)
+            updateDot.cornerRadius = 2.5
+            updateDot.isHidden = true
+            button.layer?.addSublayer(updateDot)
             button.toolTip = statusTip
             button.target = self
             button.action = #selector(openStatusItem)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        statistics.onChange = { [weak self] in
+            guard let self else { return }
+            updateDot.isHidden = statistics.available == nil
+            updateDetails()
+        }
+        statistics.canInstall = { [weak self] in
+            guard let self else { return false }
+            return launchTask == nil && (hostPID == nil || reusingLocal)
+        }
+        statistics.start()
         tick()
         let refresh = Timer(timeInterval: 1, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         refresh.tolerance = 0.12
@@ -95,6 +113,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating else { return .terminateLater }
         isTerminating = true
+        statistics.stop()
         timer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         historyTask?.cancel()
@@ -352,7 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func applyAppearance(_ desktop: DesktopAppearance) {
         desktopAppearance = desktop
         let theme = pulseAppearance.resolved(desktop: desktop)
-        guard theme != appliedAppearance else { return }
+        guard theme != appliedAppearance else { statistics.apply(details.appearance); return }
         appliedAppearance = theme
         let appearance: NSAppearance? = switch theme {
         case .dark: NSAppearance(named: .darkAqua)
@@ -360,6 +379,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .system: nil
         }
         details.appearance = appearance
+        statistics.apply(appearance)
         detailsHost?.view.appearance = appearance
     }
 
@@ -399,6 +419,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                      connectionNotice: connectionNote,
                      onReconnect: launchTask == nil ? { [weak self] in self?.reconnect() } : nil,
                      onSetDarkMode: { [weak self] in self?.setAppearance($0 ? .dark : .light) },
+                     summary: statistics.summary, unavailable: statistics.unavailable,
+                     hasUpdate: statistics.available != nil, onStats: { [weak self] in self?.openStatistics() },
                      onResize: { [weak self] height in
                          guard let self, details.isShown else { return }
                          details.contentSize = NSSize(width: 360, height: height)
@@ -434,10 +456,24 @@ final class AppController: NSObject, NSApplicationDelegate {
         tick()
     }
 
+    @objc private func openStatistics() {
+        details.close()
+        statistics.open()
+    }
+
+    @objc private func checkForUpdates() {
+        details.close()
+        statistics.open(settings: true, check: true)
+    }
+
     private func populate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
         menu.addItem(.sectionHeader(title: "Codex Pulse"))
+        add(pulseText("用量统计…", "Usage dashboard…"), action: #selector(openStatistics), to: menu)
+        let updateTitle = statistics.available.map { pulseText("发现新版本 ", "Update available ") + $0 + "…" }
+        add(updateTitle ?? pulseText("检查更新…", "Check for updates…"), action: #selector(checkForUpdates), to: menu)
+        menu.addItem(.separator())
         let name = reading?.selected?.title ?? (lockedID != nil ? pulseText("等待已锁定的会话", "Waiting for pinned session") : pulseText("等待本地 Codex 会话", "Waiting for a local Codex session"))
         let sessionLabel = menu.addItem(withTitle: String(name.prefix(42)), action: nil, keyEquivalent: "")
         sessionLabel.isEnabled = false
@@ -568,6 +604,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard let value = sender.representedObject as? String else { return }
         preferences.set(PulseLanguage(rawValue: value)?.rawValue, forKey: "pulseLanguage")
         status?.button?.toolTip = statusTip
+        statistics.apply(details.appearance)
         updateDetails(resize: true)
         tick()
     }

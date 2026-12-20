@@ -19,6 +19,10 @@ struct UsageDetails: View {
     var connectionNotice: String? = nil
     var onReconnect: (() -> Void)? = nil
     var onSetDarkMode: (Bool) -> Void = { _ in }
+    var summary: PulseSummary?
+    var unavailable = false
+    var hasUpdate = false
+    var onStats: () -> Void = {}
     var onResize: ((CGFloat) -> Void)? = nil
 
     // Use the property wrapper directly so Command Line Tools need no SwiftUIMacros plugin.
@@ -51,7 +55,7 @@ struct UsageDetails: View {
     }
 
     private var panelHeight: CGFloat {
-        guard isShowingDetails else { return 288 }
+        guard isShowingDetails else { return 369 }
         let available = (NSScreen.main?.visibleFrame.height ?? 720) - 90
         return min(520, max(260, available))
     }
@@ -156,6 +160,45 @@ struct UsageDetails: View {
         return prefix + Self.reading(speed.rate)
     }
 
+    private func period(_ title: String, _ amount: PulseTotal?) -> some View {
+        let net = summary?.net == true
+        let value = amount?.tokens(net: net)
+        let cost = amount?.cost(net: net) ?? "—"
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Text((value.map(PulseTotal.compact) ?? "—") + " tok")
+                .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+            Text(verbatim: cost).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help((value?.formatted() ?? "—") + " tok · " + pulseText("预估 ", "Estimated ") + cost)
+    }
+
+    private var usageHistory: some View {
+        let note = unavailable ? pulseText("不可用", "Unavailable")
+            : summary?.partial != false ? pulseText("整理中", "Indexing")
+            : summary?.net == true ? pulseText("扣除缓存", "Net tokens") : pulseText("全部", "All tokens")
+        return Button(action: onStats) {
+            HStack(spacing: 8) {
+                period(pulseText("今日", "Today"), summary?.today)
+                period(pulseText("本月", "Month"), summary?.month)
+                VStack(alignment: .trailing, spacing: 5) {
+                    HStack(spacing: 4) {
+                        if hasUpdate { Circle().fill(Color.red).frame(width: 6, height: 6) }
+                        Text(pulseText("统计", "Usage")).font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }.foregroundStyle(ink(.good))
+                    Text(note).font(.system(size: 10)).foregroundStyle(.secondary)
+                }.fixedSize()
+            }
+            .padding(.horizontal, 14).frame(height: 72).contentShape(Rectangle())
+            .cardSurface()
+        }
+        .buttonStyle(.plain)
+        .help(pulseText("查看用量与预估美元成本，+ 表示仅部分计价", "Usage and estimated USD. + means partially priced."))
+    }
+
     private func overview(now: Date) -> some View {
         VStack(spacing: 9) {
             VStack(spacing: 9) {
@@ -173,6 +216,7 @@ struct UsageDetails: View {
             .frame(height: 146)
             .cardSurface()
 
+            usageHistory
             if quotas.isEmpty {
                 Text(pulseText("暂无额度记录", "No limits reported yet"))
                     .font(.system(size: 12)).foregroundStyle(.secondary)

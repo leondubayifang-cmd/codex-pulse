@@ -1,10 +1,57 @@
+using System.Globalization;
 using Pulse.Core;
 
 namespace Pulse.Windows;
 
 internal static class TrayLabels
 {
-    public static string Link(LinkState state) => state switch
+    public static (string Tokens, string Estimate) History(Totals totals, bool net)
+    {
+        var cost = totals.Cost(net);
+        var estimate = cost is > 0 and < 0.01 ? "<$0.01" : "$" + cost.ToString("N2", CultureInfo.InvariantCulture);
+        if (totals.Total == 0) estimate = "—";
+        if (totals.Unpriced > 0) estimate = cost == 0 ? "—" : estimate + "+";
+        return (totals.Tokens(net), estimate);
+    }
+
+    public static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+
+    public static string Period(Summary? summary, bool missing, bool zh)
+    {
+        if (missing) return zh ? "统计不可用" : "Stats unavailable";
+        if (summary == null) return zh ? "正在统计…" : "Indexing…";
+        var mode = summary.Net ? zh ? "不含缓存" : "Net" : zh ? "全部" : "All";
+        return mode + (zh ? " · 估算 USD" : " · Est. USD") + (!summary.Partial ? "" : zh ? " · 部分" : " · Partial");
+    }
+
+    public static string Update(UpdateState? state, bool zh) => state?.Status switch
+    {
+        "checking" => zh ? "正在检查更新…" : "Checking…",
+        "current" => zh ? "已是最新版本" : "Up to date",
+        "available" => (zh ? "发现新版本 " : "Available · ") + state.Version,
+        "downloading" => (zh ? "正在下载 " : "Downloading ") + state.Progress + "%",
+        "installing" => zh ? "正在安装…" : "Installing…",
+        "error" => zh ? "更新失败，请重试" : "Update failed. Try again.",
+        "manual" => zh ? "需手动更新" : "Manual update needed",
+        _ => zh ? "软件更新" : "Software update"
+    };
+
+    public static string Link(LinkState state) => Link(state, true);
+    public static string Link(LinkState state, bool zh) => !zh ? state switch
+    {
+        LinkState.Disabled => "Composer display off",
+        LinkState.WaitingForDesktop => "Waiting for Codex",
+        LinkState.WaitingForConnection => "Waiting for a verified connection",
+        LinkState.Connecting => "Connecting to composer",
+        LinkState.NoPage => "Waiting for a desktop window",
+        LinkState.NoToolbar => "Waiting for the composer",
+        LinkState.UnrecognizedToolbar => "Looking for a supported layout",
+        LinkState.NoSpace => "Hidden to fit the composer",
+        LinkState.Editing => "Hidden while editing",
+        LinkState.Connected => "Composer connected",
+        LinkState.Reconnecting => "Reconnecting…",
+        _ => "Waiting for a connection"
+    } : state switch
     {
         LinkState.Disabled => "输入栏显示已关闭",
         LinkState.WaitingForDesktop => "等待识别 Codex 桌面端",
@@ -24,41 +71,45 @@ internal static class TrayLabels
         LinkState.WaitingForDesktop or LinkState.WaitingForConnection or LinkState.Reconnecting
             or LinkState.NoPage or LinkState.NoToolbar or LinkState.UnrecognizedToolbar;
 
-    public static (string Status, string Grade) Speed(Reading reading) => reading.State switch
+    public static (string Status, string Grade) Speed(Reading reading, bool zh = true) => reading.State switch
     {
-        "estimated" => ("区间估算", reading.Grade),
-        "average" => ("本轮均速", "neutral"),
+        "estimated" => (zh ? "区间估算" : "Estimate", reading.Grade),
+        "average" => (zh ? "本轮均速" : "Turn avg.", "neutral"),
         "live" => (reading.Grade switch
         {
-            "caution" => "偏慢", "normal" => "正常", "good" => "较快", _ => "实时"
+            "caution" => zh ? "偏慢" : "Slow", "normal" => zh ? "正常" : "Good", "good" => zh ? "较快" : "Fast", _ => zh ? "实时" : "Live"
         }, reading.Grade),
         _ => ("", "neutral")
     };
 
-    public static string Turn(Reading reading) => reading.TurnGrade switch
+    public static string Turn(Reading reading, bool zh = true) => reading.TurnGrade switch
     {
-        "caution" => "较高", "normal" => "常规", "good" => "轻量", _ => ""
+        "caution" => zh ? "较高" : "High", "normal" => zh ? "常规" : "Typical", "good" => zh ? "轻量" : "Light", _ => ""
     };
 
-    public static string Cache(Reading reading) => reading.CacheGrade switch
+    public static string Cache(Reading reading, bool zh = true) => reading.CacheGrade switch
     {
-        "caution" => "偏低", "normal" => "正常", "good" => "优秀",
-        _ => reading.Cache == "—" ? "" : "预热中"
+        "caution" => zh ? "偏低" : "Low", "normal" => zh ? "正常" : "Good", "good" => zh ? "优秀" : "High",
+        _ => reading.Cache == "—" ? "" : zh ? "预热中" : "Warmup"
     };
 
-    public static (string Value, string Unit) Rate(Reading reading) => reading.State switch
+    public static (string Value, string Unit) Rate(Reading reading, bool zh = true) => reading.State switch
     {
         "estimated" => ("≈" + reading.Speed, " tok/s"),
         "live" or "average" => (reading.Speed, " tok/s"),
-        _ => (reading.Speed, "")
+        _ => (zh ? reading.Speed : reading.Speed switch
+        {
+            "等待输出" => "Waiting for output", "等待会话" => "Waiting for a session", "采样中" => "Sampling…",
+            _ => reading.Speed
+        }, "")
     };
 
     // Keep the session name out of the shell tooltip, even while Pulse is open.
-    public static string Hint(Reading reading, LinkState state)
+    public static string Hint(Reading reading, LinkState state, bool zh = true)
     {
-        var (value, unit) = Rate(reading);
-        var prefix = reading.State == "average" ? "本轮均速 " : "";
-        var hint = $"Codex Pulse · {prefix}{value}{unit}\n{Link(state)}";
-        return hint.Length <= 63 ? hint : "Codex Pulse · " + Link(state);
+        var (value, unit) = Rate(reading, zh);
+        var prefix = reading.State == "average" ? zh ? "本轮均速 " : "Turn avg. " : "";
+        var hint = $"Codex Pulse · {prefix}{value}{unit}\n{Link(state, zh)}";
+        return hint.Length <= 63 ? hint : "Codex Pulse · " + Link(state, zh);
     }
 }

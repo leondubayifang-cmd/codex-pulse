@@ -1,6 +1,24 @@
-# Codex Pulse 1.8.2
+# Codex Pulse 1.9.0
 
 [English](README.md) · [参与开发](CONTRIBUTING.md) · [隐私与安全](SECURITY.md) · [MIT 许可证](LICENSE)
+
+## 用量花在哪里了？
+
+点击 Mac 菜单栏或 Windows 托盘的波形图标，即可查看今日、本月用量和预估美元成本。点用量卡片打开独立统计窗口。输入栏保持原来的三项读数，不出现额外悬浮框。
+
+<img src="docs/dashboard.png" width="900" alt="虚构数据示例，展示用量概览、趋势、构成、项目和会话排行">
+
+- 在「用量概览」对比今天与昨天、本月与上月。「历史记录」支持逐年、逐月、逐日查看。时间以本机收到用量上报的日期为准。首次打开会优先读取最近修改的日志。
+- 从「项目排行」进入项目，找出用量最高的对话。「会话排行」会合并每个主对话及其全部子任务。展开可查看各自的用量和占比。子任务只计一次。
+- 归类优先使用你在 Pulse 中的选择，其次参考 Codex 本机项目记录和明确的目录匹配。无法判断的会保留为「未归类」。支持单条和批量调整，历史一起更新。恢复自动归类即可取消覆盖。不会更改 Codex 里的项目。
+- 「全部 Token」计算输入和输出。输入已包含缓存，输出已包含推理用量。「扣除缓存」显示未缓存输入与输出，并移除缓存费用。下次启动会记住你选择的口径。
+- 「成本分析」按模型列出未缓存输入、缓存输入、输出和缓存节省。采用 [OpenAI 公布的 Standard 美元单价](https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing)，按每百万 Token 换算，用同一份[价格表](Engine/cost.go)比较历史。缺少可靠报价时显示未定价或部分计价。金额仅供比较，不能据此推算套餐余额、历史账单或实际扣费。
+
+统计依据是本机可读的用量报告。Pulse 会合并分段日志、排除已识别的副本，按累计计数的增量统计。遇到不明起点、计数中断或损坏的日志，只保留可确认部分。出现「部分记录」时可在左侧查看整理进度和异常数。没有同步到本机的其他设备记录无法计入。
+
+## 检查更新
+
+默认每 24 小时从[本项目的 GitHub Releases](https://github.com/leondubayifang-cmd/codex-pulse/releases/latest)检查一次稳定版。在统计窗口「设置」中可关闭自动检查，或立即检查。发现新版本后可查看说明。确认下载并安装后才会下载安装包，校验通过再替换并重启 Pulse。若无法验证或无法写入安装目录，请用「手动下载」。Mac 使用专用连接时，建议等 ChatGPT 正常退出后再更换版本。
 
 ## Mac 和 Windows 的速度读数
 
@@ -23,20 +41,20 @@ Windows 版提供通知区域卡片、三项用量读数和输入栏自动重连
 
 在 Mac 菜单栏查看 Codex 的输出速度、本轮消耗和缓存命中率，比较今天和过去七天的表现。只要有可读的本机会话日志，菜单栏就能独立工作。界面支持简体中文和英文。右键单击波形图标，选择「语言 · Language」可切换语言。
 
-<p align="center"><img src="docs/menu.png" width="360" alt="菜单栏示例，显示输出速度、本轮消耗、缓存、可用额度和速度趋势"></p>
+<p align="center"><img src="docs/menu.png" width="360" alt="菜单栏示例，显示输出速度、今日和本月用量、预估成本和剩余额度"></p>
 
 预览图均使用虚构数据。开启输入栏显示后，Pulse 会优先复用桌面端已有的本地连接。读数固定在权限按钮和模型选择器之间，不拦截点击，也没有悬浮窗。空间不足时会依次省略缓存和本轮用量。若速度也放不下或输入区占用了空位，读数会暂时隐藏。
 
 ## macOS 从源码安装
 
-需要 macOS 14 或更高版本和 Swift 6 工具链。若尚未安装 Apple 命令行工具，可运行 `xcode-select --install`。进入解压后的源码目录，在终端运行以下命令。
+需要 macOS 14 或更高版本、Swift 6 和 Go 1.26 工具链。若尚未安装 Apple 命令行工具，可运行 `xcode-select --install`。进入解压后的源码目录，在终端运行以下命令。
 
 ```sh
 ./scripts/package.sh
 open ".build/package/Codex Pulse.app"
 ```
 
-构建脚本生成供本机使用的临时签名应用。要长期使用，请退出 Pulse，再将 `.build/package/Codex Pulse.app` 移到个人「应用程序」文件夹。应用本身无第三方 Swift 依赖，只有输入栏测试需要 Node.js。
+构建脚本生成供本机使用的临时签名应用。要长期使用，请退出 Pulse，再将 `.build/package/Codex Pulse.app` 移到个人「应用程序」文件夹。应用本身无第三方 Swift 依赖，统计引擎的 Go 依赖由构建命令获取。Node.js 仅用于浏览器测试。
 
 ## 使用
 
@@ -111,12 +129,12 @@ Pulse 直接核验桌面应用的签名、进程和本机监听地址，不依�
 | 会话累计 | 当前会话中 Codex 报告的累计 token 总数。 |
 | 上下文占用 | 与桌面端采用相同口径，使用最近一次模型调用的 token 数除以模型上下文窗口大小，最高显示 100%。 |
 
-应用在本机读取 `sessions/**/rollout-*.jsonl`、`session_index.jsonl` 和 `config.toml` 中的外观设置。默认目录为 `~/.codex`，也支持启动时传入 `CODEX_HOME`。若已安装 zstd，可从 .jsonl.zst 压缩日志补充过去七天的对比样本。优先读取同名原始日志。压缩日志不用于实时读数、会话锁定、今日数据或额度。工具缺失、文件损坏或超限时会跳过。缺少本地用量记录时，部分读数可能为空。
+应用在本机读取 `sessions/**/rollout-*.jsonl`、`session_index.jsonl` 和 `config.toml` 中的外观设置。默认目录为 `~/.codex`，也支持启动时传入 `CODEX_HOME`。若已安装 zstd，可从 .jsonl.zst 压缩日志补充过去七天的对比样本。优先读取同名原始日志。这项七日对比逻辑独立于用量统计。统计窗口内置解压支持，可直接读取 sessions 和 archived_sessions 下的原始及压缩日志。工具缺失、文件损坏或超限时会跳过。缺少本地用量记录时，部分读数可能为空。
 
-Pulse 不上传会话数据。菜单中可能出现私人标题，反馈问题请用虚构样本，不要附原始日志、密钥或配置文件。详见[隐私与安全](SECURITY.md)。
+统计引擎还会从 `state_*.sqlite` 和 `.codex-global-state.json` 中读取项目及会话关系。用量索引、归类和更新设置保存在 Mac 的 `~/Library/Application Support/Codex Pulse` 或 Windows 的 `%LOCALAPPDATA%\Codex Pulse`。Pulse 不上传会话数据。菜单中可能出现私人标题，反馈问题请用虚构样本，不要附原始日志、密钥或配置文件。详见[隐私与安全](SECURITY.md)。
 
 ## 运行测试
 
-运行 `./scripts/test.sh` 检查会话、用量、速度分档、历史统计和本地连接。运行 `./scripts/test-launch.sh` 检查模拟应用及辅助进程的生命周期。若已安装 Node.js 22 和 Google Chrome，可运行 `npm ci --ignore-scripts --no-audit --no-fund` 和 `npm test` 检查模拟输入栏布局、颜色和自动清理。测试用例无需真实会话。详见[贡献指南](CONTRIBUTING.md)。
+运行 `(cd Engine && go test ./...)` 检查跨平台统计与更新逻辑。运行 `./scripts/test.sh` 检查会话、用量、速度分档、历史统计和本地连接。运行 `./scripts/test-launch.sh` 检查模拟应用及辅助进程的生命周期。若已安装 Node.js 22 和 Google Chrome，可运行 `npm ci --ignore-scripts --no-audit --no-fund` 和 `npm test` 检查模拟输入栏布局、颜色和自动清理。测试用例无需真实会话。详见[贡献指南](CONTRIBUTING.md)。
 
 Codex Pulse 是独立社区项目，与 OpenAI 无隶属关系。项目采用 [MIT 许可证](LICENSE)。

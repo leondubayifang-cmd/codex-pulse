@@ -4,13 +4,17 @@ Issues and pull requests are welcome in English or Chinese. Include reproducible
 
 ## Develop locally
 
-Use macOS 14 or newer with Swift 6. For the optional composer tests, install Node.js 22 and Google Chrome. The npm lockfile pins Playwright for tests only.
+Use macOS 14 or newer with Swift 6 and Go 1.26. Windows builds also require the .NET 10 SDK. For the optional composer tests, install Node.js 22 and Google Chrome. The npm lockfile pins Playwright for tests only.
 
 ```sh
 ./scripts/test.sh
 ./scripts/test-launch.sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
+node scripts/test-dashboard.cjs
+(cd Engine && go test ./... && go vet ./...)
+dotnet run --project Windows/Pulse.Tests -c Release
+./scripts/package-windows.sh
 ./scripts/package.sh
 ```
 
@@ -21,6 +25,9 @@ The Swift tests use local fixtures. The launcher test runs a mock desktop and ch
 - `Sources/PulseCore` contains event parsing, session selection, performance comparisons, quotas and desktop validation.
 - `Sources/CodexPulse` contains the menu bar UI, preferences and local desktop connection.
 - `Sources/PulseLaunch` and `Sources/PulseGuard` manage private descriptors and their lifetime.
+- `Engine` owns shared accounting and the local SQLite index. `Engine/updates` owns version checks and confirmed installation. Go dependencies are locked via `go.sum`.
+- `Resources/Dashboard.html` is the offline dashboard used by both native hosts. `scripts/test-dashboard.cjs` uses synthetic data.
+- `Windows` contains the notification area app, WebView2 host and .NET tests.
 - `Resources/Composer.js` positions the inline label without moving toolbar controls.
 - `Tests/PulseCoreTests` and `scripts/test-composer.cjs` contain regression tests.
 

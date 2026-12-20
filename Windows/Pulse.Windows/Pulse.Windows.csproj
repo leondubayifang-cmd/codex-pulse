@@ -10,11 +10,22 @@
     <RootNamespace>Pulse.Windows</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Pulse.ico</ApplicationIcon>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../Resources/Dashboard.html" LogicalName="Dashboard.html" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
     <ProjectReference Include="../Pulse.Core/Pulse.Core.csproj" />
-    <None Include="../../LICENSE" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="../README.zh-CN.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
+  <Target Name="WindowsNotices" AfterTargets="Publish">
+    <PropertyGroup>
+      <PulseLicense>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../LICENSE'))</PulseLicense>
+      <WebViewLicense>$([System.IO.File]::ReadAllText('$(PkgMicrosoft_Web_WebView2)/LICENSE.txt'))</WebViewLicense>
+      <WebViewNotice>$([System.IO.File]::ReadAllText('$(PkgMicrosoft_Web_WebView2)/NOTICE.txt'))</WebViewNotice>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(PublishDir)LICENSE" Overwrite="true"
+                      Lines="$(PulseLicense)&#10;&#10;Microsoft.Web.WebView2&#10;&#10;$(WebViewLicense)&#10;&#10;$(WebViewNotice)" />
+  </Target>
 </Project>

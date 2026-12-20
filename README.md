@@ -1,6 +1,22 @@
-# Codex Pulse 1.8.2
+# Codex Pulse 1.9.0
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
+
+## Find your biggest conversations
+
+Click the waveform for today's and this month's tokens and estimated USD. Open the usage card to explore the dashboard in a separate window on macOS or Windows. The inline readout stays unchanged.
+
+<img src="docs/dashboard-en.png" width="900" alt="Sample usage dashboard with daily, monthly and yearly estimates, a trend, token breakdown and rankings">
+
+- Compare periods and drill down from year to month to day in your local time zone. The first pass starts with recently modified journals. Partial coverage and unreadable records are marked.
+- Open a project to see its most active conversations. Each conversation includes its subtasks once. Expand the row to see the parent and each task's share.
+- Reassign one or many conversations locally, including their history. Reset a manual assignment to use local Codex project metadata and unambiguous directory matches. Uncertain items remain unassigned.
+- Switch between all tokens and uncached input plus output. Input already includes cached tokens. Output already includes reasoning. Net mode also excludes the cached input charge.
+- Cost analysis uses one [rate table](Engine/cost.go) based on [published Standard USD rates](https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing) for the entire history. Unknown models appear as unpriced or partially priced. Figures are estimates for comparison only. Actual billing, subscription limits and other devices' activity can differ.
+
+The shared engine reads local usage deltas in plain and compressed journals, including archived sessions. It reconciles split files and recognized copies. Unverifiable baselines are skipped. A report is assigned to the local calendar date of its timestamp.
+
+In Settings, review update notes, check manually or disable the default 24-hour check for [stable releases](https://github.com/leondubayifang-cmd/codex-pulse/releases/latest). Download and installation require confirmation. Only Pulse restarts. Use the manual link if verification or installation is unavailable. Wait until a private desktop session ends before replacing Pulse.
 
 ## Reading the speed on macOS and Windows
 
@@ -21,13 +37,13 @@ The [Windows build](Windows/BUILD.md) includes a Chinese tray menu, three local 
 
 See how fast Codex is responding, how many tokens a turn used, and how much input came from cache. Codex Pulse is an independent macOS menu bar app built with SwiftUI and AppKit. Use English or Simplified Chinese. Right-click the waveform and choose **语言 · Language** to override the system language.
 
-<p align="center"><img src="docs/menu-en.png" width="360" alt="Menu showing 51.8 output tokens per second, 31,900 tokens used, a 93% cache hit rate and a two-minute trend"></p>
+<p align="center"><img src="docs/menu-en.png" width="360" alt="Sample Mac menu with live metrics, a two-minute trend, today and month totals and estimated costs"></p>
 
 The menu works on its own with local Codex session logs. The optional inline readout first checks for an existing local desktop connection. All previews use fictional data.
 
 ## Build and run on macOS
 
-Use macOS 14 or later and a Swift 6 toolchain. Install Apple's Command Line Tools with `xcode-select --install` if needed. From the extracted source directory, run
+Use macOS 14 or later with Swift 6 and Go 1.26. Install Apple's Command Line Tools with `xcode-select --install` if needed. From the extracted source directory, run
 
 ```sh
 ./scripts/package.sh
@@ -90,6 +106,6 @@ The layout and recovery paths were tested in an isolated Electron fixture. This 
 
 ## Local data and limitations
 
-Pulse looks for uncompressed `sessions/**/rollout-*.jsonl` and `session_index.jsonl` in `~/.codex` or the launching process's `CODEX_HOME`. It reads the desktop theme from `config.toml`. Sessions without local usage events may have missing readings. For the previous seven days only, Pulse can read matching .jsonl.zst archives using an optional local zstd installation. Plain journals take precedence. Unavailable, damaged and oversized archives are skipped. The app has no analytics or cloud upload. Review [data handling and troubleshooting](SECURITY.md) before sharing diagnostics.
+Pulse looks for uncompressed `sessions/**/rollout-*.jsonl` and `session_index.jsonl` in `~/.codex` or the launching process's `CODEX_HOME`. It reads the desktop theme from `config.toml`. Sessions without local usage events may have missing readings. For the legacy seven-day speed comparison, Pulse can read matching .jsonl.zst archives using an optional local zstd installation. The independent dashboard includes its own decoder. For the speed comparison, plain journals take precedence. Unavailable, damaged and oversized archives are skipped. The app has no analytics or cloud upload. Review [data handling and troubleshooting](SECURITY.md) before sharing diagnostics.
 
 Codex Pulse is a community project, unaffiliated with OpenAI. [MIT license](LICENSE).

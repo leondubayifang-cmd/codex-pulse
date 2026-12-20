@@ -53,7 +53,7 @@ internal static class Program
             SystemEvents.SessionSwitch -= OnSession;
             stop.Cancel();
             // A slow system provider must not block logout. The page also expires its own label.
-            Task.WhenAny(worker, Task.Delay(1500)).GetAwaiter().GetResult();
+            Task.WhenAny(Task.WhenAll(worker, icon.StopStatistics()), Task.Delay(1500)).GetAwaiter().GetResult();
         }
     }
 }
