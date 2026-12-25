@@ -70,6 +70,7 @@ public sealed class PulseMonitor(Func<IDesktop> createDesktop, Func<string?, Rea
                 {
                     var result = await link.TickAsync(inline, previous != current, read, tick.Token);
                     waiting = result.State is LinkState.WaitingForDesktop or LinkState.WaitingForConnection
+                        or LinkState.MissingStoreIdentity or LinkState.MissingPortFile
                         or LinkState.Reconnecting or LinkState.NoPage or LinkState.NoToolbar
                         or LinkState.UnrecognizedToolbar;
                     if (!tick.IsCancellationRequested) publish(result);

@@ -23,7 +23,11 @@ While the composer is enabled, a unique active session match can supply a numeri
 
 ## Windows preview
 
-Run the Windows build only if you trust it to reuse a local desktop connection. The tray reads local uncompressed usage journals and the session index. The inline option is on by default. Disable it in the tray to remove the label and stop discovery. Windows checks the signed Store package identity, current user, session, executable, process creation time and loopback listener ownership. A local WMI query reads the verified process's launch arguments. For an explicitly requested dynamic port, Pulse checks the first line of a fresh local Chromium port file. No credentials or session titles are sent to the renderer. The Windows app does not start the desktop, edit its shortcuts or enable debugging.
+The tray reads local uncompressed usage journals and the session index. The inline option is on by default. Disable it in the tray to remove the label and stop discovery. Windows checks the signed Store package identity, current user, session, executable, process creation time and loopback listener ownership. A local WMI query reads the verified process's launch arguments. For an explicitly requested dynamic port, Pulse checks the first line of a fresh local Chromium port file. Default locations include the integrated desktop's `Codex\web\Codex` profile and its MSIX mirror. Missing package identity can trigger a diagnostic but never authorizes a connection. No credentials or session titles are sent to the renderer.
+
+**Optional Windows connection setup.** Only the tray's **Set up** button can request a one-time launch. Pulse checks for a registered Microsoft Store package and a closed desktop before and after a confirmation that defaults to No. Windows activates the package's fixed App entry with a random debugging port bound to 127.0.0.1. Normal discovery must still verify the connection. Pulse never edits shortcuts, closes the desktop or saves consent. Startup, retry and wake events only check existing connections.
+
+Use this option only on a trusted device. Other local programs may be able to read conversations or control the desktop through the debugging port. **Fully quit ChatGPT / Codex to close the port.** Turning off the readout or quitting Pulse leaves the desktop listener running.
 
 Settings are saved under the current user's `Software\CodexPulse` registry key. Login startup is opt-in and adds a Run entry for Pulse only. Turn it off before moving or deleting the portable executable.
 

@@ -41,7 +41,9 @@ internal static class TrayLabels
     {
         LinkState.Disabled => "Composer display off",
         LinkState.WaitingForDesktop => "Waiting for Codex",
-        LinkState.WaitingForConnection => "Waiting for a verified connection",
+        LinkState.WaitingForConnection => "No verified connection",
+        LinkState.MissingStoreIdentity => "Missing Store identity",
+        LinkState.MissingPortFile => "Cannot verify local port",
         LinkState.Connecting => "Connecting to composer",
         LinkState.NoPage => "Waiting for a desktop window",
         LinkState.NoToolbar => "Waiting for the composer",
@@ -56,6 +58,8 @@ internal static class TrayLabels
         LinkState.Disabled => "输入栏显示已关闭",
         LinkState.WaitingForDesktop => "等待识别 Codex 桌面端",
         LinkState.WaitingForConnection => "已找到 Codex，等待可用连接",
+        LinkState.MissingStoreIdentity => "桌面端缺少商店应用身份",
+        LinkState.MissingPortFile => "无法确认桌面端的动态端口",
         LinkState.Connecting => "正在连接输入栏",
         LinkState.NoPage => "等待桌面端主窗口",
         LinkState.NoToolbar => "等待可用的输入栏",
@@ -67,9 +71,11 @@ internal static class TrayLabels
         _ => "等待连接"
     };
 
-    public static bool MayRetry(LinkState state) => state is
-        LinkState.WaitingForDesktop or LinkState.WaitingForConnection or LinkState.Reconnecting
-            or LinkState.NoPage or LinkState.NoToolbar or LinkState.UnrecognizedToolbar;
+    public static bool ShowSetup(LinkState state) => state is LinkState.WaitingForDesktop
+        or LinkState.WaitingForConnection or LinkState.MissingStoreIdentity or LinkState.MissingPortFile;
+
+    public static bool MayRetry(LinkState state) => ShowSetup(state) || state is LinkState.Reconnecting
+        or LinkState.NoPage or LinkState.NoToolbar or LinkState.UnrecognizedToolbar;
 
     public static (string Status, string Grade) Speed(Reading reading, bool zh = true) => reading.State switch
     {

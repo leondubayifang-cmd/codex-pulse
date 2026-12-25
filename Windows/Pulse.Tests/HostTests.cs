@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using Pulse.Core;
+using Pulse.Windows;
 
 namespace Pulse.Tests;
 
@@ -17,6 +18,10 @@ public static class HostTests
         Check(!DesktopPolicy.IsStoreDesktop("OpenAI.Codex_other", 3, root, executable), "publisher");
         Check(!DesktopPolicy.IsStoreDesktop(family, 3, root, root + @"\tools\ChatGPT.exe"), "unrelated process");
         Check(!DesktopPolicy.IsStoreDesktop(family, 3, root, @"C:\Downloads\app\ChatGPT.exe"), "copied executable");
+        Check(DesktopPolicy.LooksLikeDesktop(executable), "desktop without identity needs guidance");
+        Check(!DesktopPolicy.LooksLikeDesktop(root + @"\app\resources\codex.exe"), "skip bundled CLI");
+        Check(!DesktopPolicy.LooksLikeDesktop(@"C:\Tools\codex.exe"), "skip standalone CLI");
+        CheckSetup();
 
         const string port = "--remote-debugging-port=9876";
         const string local = @"C:\Users\Example\AppData\Local";
@@ -50,6 +55,7 @@ public static class HostTests
         Check(DesktopPolicy.ActivePort("0\n"u8) == null, "zero active port");
         Check(DesktopPolicy.ActivePort("123456\n"u8) == null, "overlong active port");
         Check(DesktopPolicy.ActivePort(" +3234\n"u8) == null, "malformed active port");
+        if (OperatingSystem.IsWindows()) CheckPortFiles();
 
         var v4 = Table(false, ("127.0.0.1", 9876, 123));
         var v6 = Table(true, ("::1", 9876, 123));
@@ -74,6 +80,70 @@ public static class HostTests
         var shared = Table(false, ("127.0.0.1", 9876, 123), ("127.0.0.1", 9876, 456));
         Check(!ListenerPolicy.Owns(shared, none, 123, 9876), "ambiguous owner");
         Check(!ListenerPolicy.Owns(v4, [255, 255, 255, 255], 123, 9876), "invalid count");
+    }
+
+    private static void CheckSetup()
+    {
+        int launches = 0, prompts = 0;
+        bool Launch(string id, string flags)
+        {
+            launches++;
+            Check(id == "OpenAI.Codex_2p2nqsd0c76g0!App", "fixed Store entry");
+            Check(flags == "--remote-debugging-address=127.0.0.1 --remote-debugging-port=0", "ephemeral loopback only");
+            Check(DesktopPolicy.ParseArgs(["app", .. flags.Split(' ')]) == new DesktopLaunch(0, null),
+                "setup and discovery agree");
+            return true;
+        }
+        bool Confirm() { prompts++; return true; }
+        SetupResult Ready() => SetupResult.Ready;
+        foreach (var blocked in new[] { SetupResult.Running, SetupResult.StoreUnavailable, SetupResult.Failed })
+            Check(DesktopSetup.Run(() => blocked, Confirm, Launch) == blocked, "do not launch if unavailable");
+        Check(prompts == 0, "do not prompt when blocked");
+        Check(DesktopSetup.Run(Ready, () => false, Launch) == SetupResult.Cancelled, "respect cancellation");
+        foreach (var changed in new[] { SetupResult.Running, SetupResult.StoreUnavailable, SetupResult.Failed })
+        {
+            int checks = 0;
+            Check(DesktopSetup.Run(() => ++checks == 1 ? Ready() : changed, Confirm, Launch)
+                == changed, "recheck desktop and package after prompt");
+        }
+        Check(launches == 0, "no background or cancelled launch");
+        Check(DesktopSetup.Run(Ready, Confirm, Launch) == SetupResult.Started && launches == 1, "one manual launch");
+        Check(DesktopSetup.Run(Ready, Confirm, (_, _) => false) == SetupResult.Failed, "do not fall back to raw EXE");
+    }
+
+    private static void CheckPortFiles()
+    {
+        var temp = Directory.CreateTempSubdirectory("pulse-port-");
+        try
+        {
+            string roaming = Path.Combine(temp.FullName, "Roaming");
+            string local = Path.Combine(temp.FullName, "Local");
+            string nested = Path.Combine(roaming, "Codex", "web", "Codex");
+            string mirror = DesktopPolicy.Mirror(nested, roaming, local)!;
+            string Write(string folder, int port)
+            {
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, "DevToolsActivePort");
+                File.WriteAllText(path, $"{port}\n/devtools/browser/synthetic");
+                return path;
+            }
+            long start = DateTime.UtcNow.AddMinutes(-1).ToFileTimeUtc();
+            int? Find(string? profile = null) => ActivePortFile.Find(profile, start, roaming, local);
+            Write(Path.Combine(roaming, "Codex", "unrelated"), 65000);
+            Check(Find() == null, "do not search arbitrary subfolders");
+            string file = Write(nested, 4678);
+            Check(Find() == 4678, "integrated desktop nested profile");
+            Check(Find(Path.Combine(roaming, "Other")) == null, "explicit profile excludes defaults");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+            Check(Find() == null, "ignore stale nested port");
+            Write(mirror, 5432);
+            Check(Find() == 5432, "MSIX nested profile");
+            Write(Path.Combine(roaming, "Codex"), 5432);
+            Check(Find() == 5432, "matching ports agree");
+            Write(nested, 8765);
+            Check(Find() == null, "conflicting fresh port files");
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     private static byte[] Table(bool v6, params (string Host, int Port, int Pid)[] listeners)

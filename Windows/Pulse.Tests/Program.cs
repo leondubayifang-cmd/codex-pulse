@@ -32,7 +32,7 @@ Console.WriteLine("PASS · summary pricing, trusted dashboard commands and confi
 await StatsProcessTests.Run();
 Console.WriteLine("PASS · helper startup, UTF-8 pipes, ordering, EOF and missing executable");
 HostTests.Run();
-Console.WriteLine("PASS · Store identity, launch policy, loopback ownership");
+Console.WriteLine("PASS · Store identity, manual setup, port discovery and loopback ownership");
 UsageTests.Run();
 Console.WriteLine("PASS · local journal readings and session selection");
 await LinkTests.Run();
