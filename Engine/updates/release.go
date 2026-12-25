@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	installed   = "1.9.0"
+	installed   = "1.9.1"
 	repo        = "leondubayifang-cmd/codex-pulse/releases"
 	webURL      = "https://github.com/" + repo
 	apiURL      = "https://api.github.com/repos/" + repo + "/latest"

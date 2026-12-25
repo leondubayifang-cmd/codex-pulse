@@ -73,7 +73,7 @@ static class DashboardTests
         var host = JsonElement.Parse(DashboardProtocol.Host(true, false, true));
         Check(host.GetProperty("type").GetString() == "host" && host.GetProperty("language").GetString() == "en"
             && host.GetProperty("page").GetString() == "settings" && host.GetProperty("dark").GetBoolean()
-            && host.GetProperty("version").GetString() == "1.9.0", "send native settings and installed version");
+            && host.GetProperty("version").GetString() == "1.9.1", "send native settings and installed version");
         List<string> sent = [];
         var channel = new DashboardChannel(sent.Add);
         Check(channel.Receive(page, """{"type":"check"}""") == null && sent.Count == 0, "not ready");
@@ -89,10 +89,10 @@ static class DashboardTests
             "one show and one hide, no install before confirmation");
         Check(!JsonElement.Parse(DashboardProtocol.Host(false, true, null)).TryGetProperty("page", out _),
             "theme change preserves the open page");
-        const string update = """{"type":"update","status":"available","version":"1.9.1","notes":"<tag>","auto":true,"message":"","progress":0}""";
+        const string update = """{"type":"update","status":"available","version":"1.9.2","notes":"<tag>","auto":true,"message":"","progress":0}""";
         var state = (UpdateState)StatsMessage.Parse(update)!;
         Check(JsonElement.DeepEquals(JsonElement.Parse(update), JsonElement.Parse(state.ToJson())), "update survives bridge");
-        Check((state with { Version = "1.9.0" }).Install(true) == null, "ignore stale release");
+        Check((state with { Version = "1.9.1" }).Install(true) == null, "ignore stale release");
         Check(state.Available && state.Install(false) == null, "available still needs confirmation");
         foreach (string status in new[] { "idle", "checking", "current", "downloading", "installing", "manual", "error" })
         {
@@ -102,7 +102,7 @@ static class DashboardTests
         Check(TrayLabels.Period(usage, false, true).Contains("部分") &&
             TrayLabels.Period(usage, false, false).Contains("Partial"), "partial summary warning in both languages");
         Check(TrayLabels.Period(null, false, true) != TrayLabels.Period(null, true, true), "distinguish pending and unavailable");
-        Check(TrayLabels.Update(state, false).Contains("1.9.1") &&
+        Check(TrayLabels.Update(state, false).Contains("1.9.2") &&
             TrayLabels.Update(state with { Status = "downloading", Progress = 12 }, true).Contains("12%"), "update version and progress");
         Check(!TrayLabels.Hint(new("等待输出","—","—","neutral","thinking"), LinkState.Connected, false).Contains("等待"),
             "English tooltip");

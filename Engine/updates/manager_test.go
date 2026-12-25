@@ -156,8 +156,8 @@ func TestCurrentOfflineUnsupportedAndRollback(t *testing.T) {
 	if got := msgs.want(t, "manual"); got.Message != "unsupported" {
 		t.Fatalf("no fallback: %+v", got)
 	}
-	r.Tag = "v1.9.0"
-	r.URL = testRepo + "/tag/v1.9.0"
+	r.Tag = "v1.9.1"
+	r.URL = testRepo + "/tag/v1.9.1"
 	m.Handle([]byte(`{"type":"check"}`))
 	msgs.want(t, "checking")
 	msgs.want(t, "current")

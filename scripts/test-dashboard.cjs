@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 const file = join(__dirname, "../Resources/Dashboard.html");
 const shots = join(__dirname, "../.build/pulse190");
 const unsafe = '<img src=x onerror="window.injected=true"> & "';
-const host = { type: "host", language: "zh", dark: false, page: "overview", version: "1.9.0" };
+const host = { type: "host", language: "zh", dark: false, page: "overview", version: "1.9.1" };
 const update = { type: "update", status: "idle", version: "", notes: "", auto: true, message: "", progress: 0 };
 const today = "2026-01-01";
 function thread(id, project, title, root = id) {
@@ -174,7 +174,7 @@ async function interactions(browser, bridge) {
   await click("#next");
   assert.equal(await page.locator("#next").isDisabled(), true);
 
-  await send({ ...update, version: "1.9.1", notes: unsafe, status: "available" });
+  await send({ ...update, version: "1.9.2", notes: unsafe, status: "available" });
   assert.ok(await page.locator(".badge").isVisible());
   await send({ ...host, language: "en", dark: true, page: "settings" });
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
@@ -227,7 +227,7 @@ async function largeDashboard(browser) {
   const { page, send, clean } = await open(browser, "mac");
   const demo = sample();
   await send(demo);
-  await send({ ...update, version: "1.9.1", status: "available", notes: "Improved local usage history." });
+  await send({ ...update, version: "1.9.2", status: "available", notes: "Improved local usage history." });
   const shot = async name => {
     const fits = await page.evaluate(() => [...document.querySelectorAll("body, main, .card")].every(el =>
       el.scrollWidth <= el.clientWidth + 1));
@@ -262,7 +262,7 @@ async function largeDashboard(browser) {
   const search = page.getByRole("searchbox");
   await search.fill("Task 1200");
   await send(demo);
-  await send({ type: "host", language: "zh", dark: true, version: "1.9.0" });
+  await send({ type: "host", language: "zh", dark: true, version: "1.9.1" });
   assert.equal(await search.evaluate(el => el === document.activeElement), true,
     "theme changes should not interrupt typing");
   assert.equal(await search.inputValue(), "Task 1200");

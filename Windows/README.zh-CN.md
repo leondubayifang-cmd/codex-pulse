@@ -1,4 +1,4 @@
-# Codex Pulse 1.9.0 · Windows 11 x64 本地测试版
+# Codex Pulse 1.9.1 · Windows 11 x64 本地测试版
 
 ## 启动
 

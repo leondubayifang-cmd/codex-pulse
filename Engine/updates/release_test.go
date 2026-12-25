@@ -53,7 +53,7 @@ func TestStableVersionAndArchitecture(t *testing.T) {
 			t.Errorf("accepted %s", v)
 		}
 	}
-	for _, v := range []string{"1.9.0", "1.8.99", "0.99.99"} {
+	for _, v := range []string{"1.9.1", "1.8.99", "0.99.99"} {
 		if newer(v) {
 			t.Errorf("accepted outdated version %s", v)
 		}

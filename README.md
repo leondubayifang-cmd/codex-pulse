@@ -1,4 +1,4 @@
-# Codex Pulse 1.9.0
+# Codex Pulse 1.9.1
 
 [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
