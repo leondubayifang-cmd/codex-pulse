@@ -4,9 +4,7 @@ on:
     branches: [release/v1.9.1]
 permissions:
   contents: read
-concurrency:
-  group: publish-codex-pulse-1.9.1
-  cancel-in-progress: true
+concurrency: build-codex-pulse-1.9.1-macos26
 env:
   SOURCE_COMMIT: 'fb435365e6fa2453d258aead2ae217d751ad0e19'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -26,7 +24,7 @@ jobs:
         run: dotnet run --project Windows/Pulse.Tests -c Release
   package:
     if: github.repository == 'leondubayifang-cmd/codex-pulse'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,6 +97,9 @@ jobs:
           retention-days: 3
           compression-level: 0
   publish:
+    concurrency:
+      group: publish-codex-pulse-1.9.1
+      cancel-in-progress: false
     needs: [package, windows-tests]
     permissions:
       contents: write
@@ -117,7 +118,13 @@ jobs:
           set -euo pipefail
           cd dist
           test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$SOURCE_COMMIT"
-          test "$(gh release view --json tagName -q .tagName)" = v1.9.0
+          latest="$(gh release view --json tagName -q .tagName)"
+          if [ "$latest" = v1.9.1 ]; then
+            test "$(gh api repos/$GH_REPO/commits/v1.9.1 --jq .sha)" = "$SOURCE_COMMIT"
+            echo 'The verified build of this version has already been published.'
+            exit 0
+          fi
+          test "$latest" = v1.9.0
           test "$(gh api repos/$GH_REPO/git/matching-refs/tags/v1.9.1 --jq '[.[] | select(.ref == "refs/tags/v1.9.1")] | length')" = 0
           sha256sum -c SHA256SUMS.txt
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
