@@ -4,7 +4,7 @@ on:
     branches: [release/v1.9.1]
 permissions:
   contents: read
-concurrency: build-codex-pulse-1.9.1-macos26
+concurrency: build-codex-pulse-1.9.1-intel
 env:
   SOURCE_COMMIT: 'fb435365e6fa2453d258aead2ae217d751ad0e19'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -24,7 +24,7 @@ jobs:
         run: dotnet run --project Windows/Pulse.Tests -c Release
   package:
     if: github.repository == 'leondubayifang-cmd/codex-pulse'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -52,36 +52,36 @@ jobs:
           set -euo pipefail
           export OUT="$RUNNER_TEMP/pulse"
           export COPYFILE_DISABLE=1
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           ./scripts/package.sh
-          arm="$PWD/.build/package/Codex Pulse.app"
-          x64="$RUNNER_TEMP/intel/Codex Pulse.app"
+          x64="$PWD/.build/package/Codex Pulse.app"
+          arm="$RUNNER_TEMP/silicon/Codex Pulse.app"
           both="$RUNNER_TEMP/universal/Codex Pulse.app"
-          mkdir -p "$RUNNER_TEMP/intel" "$RUNNER_TEMP/universal"
-          cp -R "$arm" "$x64"
-          cp -R "$arm" "$both"
-          swift build -c release --arch x86_64
-          swift build -c release --arch x86_64 --product PulseGuard
-          bin="$(swift build -c release --arch x86_64 --show-bin-path)"
-          install -m 755 "$bin/CodexPulse" "$x64/Contents/MacOS/CodexPulse"
-          install -m 755 "$bin/PulseGuard" "$x64/Contents/Helpers/PulseGuard"
-          strip -S "$x64/Contents/MacOS/CodexPulse" "$x64/Contents/Helpers/PulseGuard"
-          cp LICENSE "$x64/Contents/Resources/LICENSE"
-          GOOS=darwin GOARCH=amd64 ./scripts/build-stats.sh "$x64/Contents/Helpers/PulseStats" "$x64/Contents/Resources/LICENSE"
+          mkdir -p "$RUNNER_TEMP/silicon" "$RUNNER_TEMP/universal"
+          cp -R "$x64" "$arm"
+          cp -R "$x64" "$both"
+          swift build -c release --arch arm64
+          swift build -c release --arch arm64 --product PulseGuard
+          bin="$(swift build -c release --arch arm64 --show-bin-path)"
+          install -m 755 "$bin/CodexPulse" "$arm/Contents/MacOS/CodexPulse"
+          install -m 755 "$bin/PulseGuard" "$arm/Contents/Helpers/PulseGuard"
+          strip -S "$arm/Contents/MacOS/CodexPulse" "$arm/Contents/Helpers/PulseGuard"
+          cp LICENSE "$arm/Contents/Resources/LICENSE"
+          GOOS=darwin GOARCH=arm64 ./scripts/build-stats.sh "$arm/Contents/Helpers/PulseStats" "$arm/Contents/Resources/LICENSE"
           for f in MacOS/CodexPulse Helpers/PulseGuard Helpers/PulseStats; do
             lipo "$arm/Contents/$f" -verify_arch arm64
             lipo "$x64/Contents/$f" -verify_arch x86_64
             lipo -create "$arm/Contents/$f" "$x64/Contents/$f" -output "$both/Contents/$f"
             lipo "$both/Contents/$f" -verify_arch arm64 x86_64
           done
-          for app in "$x64" "$both"; do
+          for app in "$arm" "$both"; do
             codesign --force --sign - --options runtime --identifier local.codexpulse.guard "$app/Contents/Helpers/PulseGuard"
             codesign --force --sign - --options runtime --identifier local.codexpulse.stats "$app/Contents/Helpers/PulseStats"
             codesign --force --sign - --options runtime --identifier local.codexpulse.monitor "$app"
             codesign --verify --deep --strict "$app"
           done
-          (cd .build/package && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-arm64.zip" "Codex Pulse.app")
-          (cd "$RUNNER_TEMP/intel" && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-x64.zip" "Codex Pulse.app")
+          (cd .build/package && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-x64.zip" "Codex Pulse.app")
+          (cd "$RUNNER_TEMP/silicon" && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-arm64.zip" "Codex Pulse.app")
           ln -s /Applications "$RUNNER_TEMP/universal/Applications"
           hdiutil create -volname "Codex Pulse" -srcfolder "$RUNNER_TEMP/universal" -format UDZO -fs HFS+ "$OUT/Codex-Pulse-1.9.1-universal.dmg"
           hdiutil verify "$OUT/Codex-Pulse-1.9.1-universal.dmg"
