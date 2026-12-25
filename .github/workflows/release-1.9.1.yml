@@ -1,0 +1,131 @@
+name: Package and publish Codex Pulse 1.9.1
+on:
+  push:
+    branches: [release/v1.9.1]
+permissions:
+  contents: read
+concurrency: publish-codex-pulse-1.9.1
+env:
+  SOURCE_COMMIT: 'fb435365e6fa2453d258aead2ae217d751ad0e19'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+jobs:
+  package:
+    if: github.repository == 'leondubayifang-cmd/codex-pulse'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Test and build the Windows x64 preview
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          (cd Engine && go test ./... && go vet ./...)
+          dotnet run --project Windows/Pulse.Tests -c Release
+          ./scripts/package-windows.sh
+          export OUT="$RUNNER_TEMP/pulse"
+          mkdir -p "$OUT"
+          (cd .build/windows-x64 && zip -Xq "$OUT/Codex-Pulse-1.9.1-Windows-x64.zip" CodexPulse.exe PulseStats.exe LICENSE README.zh-CN.md)
+      - name: Build and verify both Mac architectures and universal installer
+        run: |
+          set -euo pipefail
+          export OUT="$RUNNER_TEMP/pulse"
+          export COPYFILE_DISABLE=1
+          test "$(uname -m)" = arm64
+          ./scripts/package.sh
+          arm="$PWD/.build/package/Codex Pulse.app"
+          x64="$RUNNER_TEMP/intel/Codex Pulse.app"
+          both="$RUNNER_TEMP/universal/Codex Pulse.app"
+          mkdir -p "$RUNNER_TEMP/intel" "$RUNNER_TEMP/universal"
+          cp -R "$arm" "$x64"
+          cp -R "$arm" "$both"
+          swift build -c release --arch x86_64
+          swift build -c release --arch x86_64 --product PulseGuard
+          bin="$(swift build -c release --arch x86_64 --show-bin-path)"
+          install -m 755 "$bin/CodexPulse" "$x64/Contents/MacOS/CodexPulse"
+          install -m 755 "$bin/PulseGuard" "$x64/Contents/Helpers/PulseGuard"
+          strip -S "$x64/Contents/MacOS/CodexPulse" "$x64/Contents/Helpers/PulseGuard"
+          cp LICENSE "$x64/Contents/Resources/LICENSE"
+          GOOS=darwin GOARCH=amd64 ./scripts/build-stats.sh "$x64/Contents/Helpers/PulseStats" "$x64/Contents/Resources/LICENSE"
+          for f in MacOS/CodexPulse Helpers/PulseGuard Helpers/PulseStats; do
+            lipo "$arm/Contents/$f" -verify_arch arm64
+            lipo "$x64/Contents/$f" -verify_arch x86_64
+            lipo -create "$arm/Contents/$f" "$x64/Contents/$f" -output "$both/Contents/$f"
+            lipo "$both/Contents/$f" -verify_arch arm64 x86_64
+          done
+          for app in "$x64" "$both"; do
+            codesign --force --sign - --options runtime --identifier local.codexpulse.guard "$app/Contents/Helpers/PulseGuard"
+            codesign --force --sign - --options runtime --identifier local.codexpulse.stats "$app/Contents/Helpers/PulseStats"
+            codesign --force --sign - --options runtime --identifier local.codexpulse.monitor "$app"
+            codesign --verify --deep --strict "$app"
+          done
+          (cd .build/package && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-arm64.zip" "Codex Pulse.app")
+          (cd "$RUNNER_TEMP/intel" && zip -Xqr "$OUT/Codex-Pulse-1.9.1-macOS-x64.zip" "Codex Pulse.app")
+          ln -s /Applications "$RUNNER_TEMP/universal/Applications"
+          hdiutil create -volname "Codex Pulse" -srcfolder "$RUNNER_TEMP/universal" -format UDZO -fs HFS+ "$OUT/Codex-Pulse-1.9.1-universal.dmg"
+          hdiutil verify "$OUT/Codex-Pulse-1.9.1-universal.dmg"
+          cd "$OUT"
+          for archive in *.zip; do unzip -tq "$archive"; done
+          shasum -a 256 *.zip *.dmg > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pulse-1.9.1
+          path: ${{ runner.temp }}/pulse/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: pulse-1.9.1
+          path: dist
+      - name: Verify all five assets before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$SOURCE_COMMIT"
+          test "$(gh release view --json tagName -q .tagName)" = v1.9.0
+          test "$(gh api repos/$GH_REPO/git/matching-refs/tags/v1.9.1 --jq '[.[] | select(.ref == "refs/tags/v1.9.1")] | length')" = 0
+          sha256sum -c SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          **[Windows 11 x64 测试版 ZIP](https://github.com/leondubayifang-cmd/codex-pulse/releases/download/v1.9.1/Codex-Pulse-1.9.1-Windows-x64.zip)** · **[Mac 通用 DMG](https://github.com/leondubayifang-cmd/codex-pulse/releases/download/v1.9.1/Codex-Pulse-1.9.1-universal.dmg)**
+          [Apple 芯片 ZIP](https://github.com/leondubayifang-cmd/codex-pulse/releases/download/v1.9.1/Codex-Pulse-1.9.1-macOS-arm64.zip) · [Intel Mac ZIP](https://github.com/leondubayifang-cmd/codex-pulse/releases/download/v1.9.1/Codex-Pulse-1.9.1-macOS-x64.zip) · [SHA-256 校验值](https://github.com/leondubayifang-cmd/codex-pulse/releases/download/v1.9.1/SHA256SUMS.txt)
+          ## Windows 输入栏连接
+          - 托盘已有读数、输入栏仍在等待时，Pulse 现在会提示桌面端缺少商店应用身份，或无法确认动态端口。
+          - 支持集成版 ChatGPT 的 Codex 子目录和商店应用的重定向目录。端口记录过期或冲突时不会连接。
+          - 新增「连接助手」。先保存工作，等任务完成，完全退出 ChatGPT / Codex。保留 Pulse 运行，在托盘面板底部点击「连接助手」，确认后启动一次商店版桌面端，再打开本地对话。已有连接正常时无需操作。
+          **安全提示**　只在可信设备上使用。确认启动后，桌面端将在 127.0.0.1 上开放随机调试端口，其他本机程序可能借此读取对话或控制桌面端。完全退出 ChatGPT / Codex 才能关闭端口。退出 Pulse 或隐藏读数不会关闭端口。普通重试与开机自启不会代为启动桌面端。
+          ## 安装
+          - Windows 11 x64 测试版未签名。请完整解压 ZIP，保留同目录的 `PulseStats.exe`，只运行 `CodexPulse.exe`。首次通过连接助手冷启动仍需更多设备验证。[Windows 说明](https://github.com/leondubayifang-cmd/codex-pulse/blob/v1.9.1/Windows/README.zh-CN.md)
+          - macOS 14+ 同步版本号，功能保持不变。使用通用 DMG 安装。应用采用本地临时签名，未经 Apple 公证。若使用专用连接，请先等桌面端正常退出再升级。
+          ## What's new
+          Windows now recognizes the integrated Codex profile and distinguishes missing Store identity from an unverified dynamic port. For an optional one-time launch, fully quit ChatGPT / Codex, select **Set up** in the tray and review the confirmation. Only use this on a trusted device. Other local software may access conversations or control the desktop over the random loopback debugging port. Fully quit the desktop app to close the port. The unsigned Windows preview still needs broader cold-start validation. No feature changes on macOS.
+          NOTES
+          assets=(Codex-Pulse-1.9.1-{macOS-arm64.zip,macOS-x64.zip,Windows-x64.zip,universal.dmg} SHA256SUMS.txt)
+          gh release create v1.9.1 "${assets[@]}" --draft --target "$SOURCE_COMMIT" --title 'Codex Pulse 1.9.1 · Windows 输入栏连接助手 · macOS & Windows' --notes-file "$RUNNER_TEMP/notes.md"
+          rid="$(gh release view v1.9.1 --json databaseId -q .databaseId)"
+          gh api "repos/$GH_REPO/releases/$rid" > "$RUNNER_TEMP/assets.json"
+          for f in "${assets[@]}"; do
+            digest="sha256:$(sha256sum "$f" | cut -d ' ' -f 1)"
+            jq -e --arg f "$f" --arg d "$digest" '.assets[] | select(.name == $f and .digest == $d)' "$RUNNER_TEMP/assets.json" >/dev/null
+          done
+          gh release edit v1.9.1 --draft=false --latest
