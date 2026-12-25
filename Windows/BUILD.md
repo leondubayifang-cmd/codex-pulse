@@ -15,6 +15,7 @@ With Node 22+, Google Chrome and the repository's npm dependencies installed, ru
 
 ## Windows device checks still required
 
+- Check **Set up** with the Store app closed. Choose No first and confirm nothing launches. Reopen setup, choose Yes and verify one Store desktop with a random loopback port and a connected composer. Confirm that an already running desktop, including a direct EXE launch without package identity, only shows guidance. Repeat with the desktop starting during the prompt. Retry, sign-in and resume must never launch the desktop. Quit the desktop and check that the listener closes.
 - Verify the executable version and launch on a clean Windows 11 x64 account. Check both launch orders, with and without a compatible connection. With no endpoint, the tray should show a waiting state and continue to refresh.
 - Use a supported, already authorized desktop connection. Confirm the label appears once between permissions and model, speed alone is graded, drafts and actions are untouched, and narrow layouts hide secondary values. Test both desktop appearances, multiple windows, a real page reload and 100–200% display scaling.
 - With a uniquely matched active test session, check a long reply with sparse usage updates. The composer can show ≈ when assistant output grows. Pause and switch sessions to check that the estimate expires and never carries over. Confirm the tray stays log-based, and completion replaces the estimate with a neutral turn average when enough data is available.

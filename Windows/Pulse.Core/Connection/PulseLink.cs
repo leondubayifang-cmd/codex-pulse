@@ -96,7 +96,7 @@ public sealed class PulseLink : IAsyncDisposable
                 if (endpoint == null)
                 {
                     Retry();
-                    state = desktop.IsRunning ? LinkState.WaitingForConnection : LinkState.WaitingForDesktop;
+                    state = desktop.WaitingState;
                     return new(read(null), state);
                 }
                 active = new LocalComposer(desktop, endpoint);

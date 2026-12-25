@@ -31,7 +31,7 @@ The composer can estimate visible output only when the window title uniquely mat
 
 ## Windows 11 x64 preview
 
-The [Windows build](Windows/BUILD.md) includes a Chinese tray menu, three local metrics and automatic reconnection. The inline readout is enabled by default and requires a compatible desktop with an existing, verified local connection. A normal launch may offer none. The tray works independently. Cross-compiled, pending real Windows validation. [Windows guide in Chinese](Windows/README.zh-CN.md)
+The [Windows build](Windows/BUILD.md) includes a bilingual tray menu, three local metrics and automatic reconnection. The tray works independently. The inline readout defaults to reusing a verified local connection. If a normal launch offers none, fully quit the desktop app and choose **Set up** in the tray. After confirmation, the Store app opens once with a random loopback debugging port. Use only on a trusted device and quit the desktop app to close the port. End-to-end Windows validation is pending. [Windows guide in Chinese](Windows/README.zh-CN.md)
 
 ## macOS
 

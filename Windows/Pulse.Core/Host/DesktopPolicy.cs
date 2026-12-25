@@ -10,8 +10,13 @@ public sealed record DesktopLaunch(int Port, string? Profile);
 public static class DesktopPolicy
 {
     // PackageOrigin_Store in appmodel.h. A sideloaded package may use the same name.
-    private const int Store = 3;
+    public const int Store = 3;
     public const string PackageFamily = "OpenAI.Codex_2p2nqsd0c76g0";
+
+    // A hint for diagnostics and for blocking a duplicate launch. Never authorizes a connection.
+    public static bool LooksLikeDesktop(string image) =>
+        image.EndsWith(@"\app\ChatGPT.exe", StringComparison.OrdinalIgnoreCase) ||
+        image.EndsWith(@"\app\Codex.exe", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsStoreDesktop(string family, int origin, string root, string image)
     {

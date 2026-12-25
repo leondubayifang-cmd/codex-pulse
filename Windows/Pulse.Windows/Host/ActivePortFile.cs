@@ -9,10 +9,15 @@ namespace Pulse.Windows;
 /// from a profile file alone. The same process must also own the returned port.
 internal static class ActivePortFile
 {
-    internal static int? Find(string? profile, long processStart)
+    internal static int? Find(string? profile, long processStart) =>
+        Find(profile, processStart,
+             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify));
+
+    internal static int? Find(string? profile, long processStart, string roaming, string local)
     {
         int? matched = null;
-        foreach (string location in Profiles(profile))
+        foreach (string location in Profiles(profile, roaming, local))
         {
             int? port = Read(location, processStart);
             if (!port.HasValue) continue;
@@ -22,12 +27,8 @@ internal static class ActivePortFile
         return matched;
     }
 
-    private static IEnumerable<string> Profiles(string? profile)
+    private static IEnumerable<string> Profiles(string? profile, string roaming, string local)
     {
-        string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData,
-                                                    Environment.SpecialFolderOption.DoNotVerify);
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-                                                  Environment.SpecialFolderOption.DoNotVerify);
         if (profile != null)
         {
             yield return profile;
@@ -35,7 +36,8 @@ internal static class ActivePortFile
             if (DesktopPolicy.Mirror(normalized, roaming, local) is { } mirror) yield return mirror;
             yield break;
         }
-        foreach (string name in new[] { "Codex", "ChatGPT" })
+        // Integrated ChatGPT uses a separate Electron profile for the Codex work area.
+        foreach (string name in new[] { "Codex", "ChatGPT", @"Codex\web\Codex" })
         {
             string directory = Path.Combine(roaming, name);
             yield return directory;

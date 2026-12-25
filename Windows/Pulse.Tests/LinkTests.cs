@@ -8,7 +8,7 @@ static class LinkTests
     sealed class Desktop : IDesktop
     {
         public Endpoint? Current;
-        public bool IsRunning { get; set; }
+        public LinkState WaitingState { get; set; } = LinkState.WaitingForDesktop;
         public ManualResetEventSlim? Delay;
         public TaskCompletionSource? Finished;
         public Func<bool>? Ownership;
@@ -69,7 +69,11 @@ static class LinkTests
         await Check(LinkState.Disabled, false);
         Expect(host.Checks == 0, "do not discover while disabled");
         await Check(LinkState.WaitingForDesktop);
-        host.IsRunning = true;
+        host.WaitingState = LinkState.MissingStoreIdentity;
+        await Check(LinkState.MissingStoreIdentity, reset:true);
+        host.WaitingState = LinkState.MissingPortFile;
+        await Check(LinkState.MissingPortFile, reset:true);
+        host.WaitingState = LinkState.WaitingForConnection;
         await Check(LinkState.WaitingForConnection, reset:true);
         host.Current = new(5, 123, server.Port);
         now = 1000;

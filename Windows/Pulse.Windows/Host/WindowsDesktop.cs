@@ -34,7 +34,7 @@ public sealed class WindowsDesktop : IDesktop
 {
     private static readonly string[] Names = ["ChatGPT", "Codex"];
     private volatile Endpoint? verified;
-    public bool IsRunning { get; private set; }
+    public LinkState WaitingState { get; private set; } = LinkState.WaitingForDesktop;
 
     internal static bool MatchesProcess(int pid)
     {
@@ -53,7 +53,7 @@ public sealed class WindowsDesktop : IDesktop
 
     public Endpoint? Find()
     {
-        IsRunning = false;
+        WaitingState = LinkState.WaitingForDesktop;
         try
         {
             byte[] listeners = Native.Listeners(ipv6: false);
@@ -65,7 +65,7 @@ public sealed class WindowsDesktop : IDesktop
                     using (process)
                     {
                         bool listening = ListenerPolicy.HasLoopback(listeners, process.Id);
-                        if (!listening && IsRunning) continue;
+                        if (!listening && WaitingState is LinkState.WaitingForConnection or LinkState.MissingPortFile) continue;
                         var next = Inspect(process.Id, listening);
                         if (next == null) continue;
                         if (candidate != null) return verified = null; // ambiguous main processes
@@ -84,15 +84,21 @@ public sealed class WindowsDesktop : IDesktop
         {
             using var process = Native.OpenForQuery(pid);
             if (process.IsInvalid || !Native.GetProcessTimes(process, out long started, out _, out _, out _) ||
-                started <= 0 || !SameUserSession(process, pid) || !StoreDesktop(process) || !Native.Alive(process))
+                started <= 0 || !SameUserSession(process, pid) || !Native.Alive(process) ||
+                !StoreDesktop(process) || !Native.Alive(process))
                 return null;
 
-            IsRunning = true;
+            if (WaitingState != LinkState.MissingPortFile) WaitingState = LinkState.WaitingForConnection;
             if (!listening) return null;
             var launch = DesktopPolicy.ParseArgs(Native.LaunchArgs(pid));
             if (launch == null || !Native.Alive(process)) return null;
             int? port = launch.Port == 0 ? ActivePortFile.Find(launch.Profile, started) : launch.Port;
-            if (!port.HasValue || !OwnsListener(pid, port.Value) || !Native.Alive(process)) return null;
+            if (!port.HasValue)
+            {
+                WaitingState = LinkState.MissingPortFile;
+                return null;
+            }
+            if (!OwnsListener(pid, port.Value) || !Native.Alive(process)) return null;
             return new Endpoint(pid, started, port.Value);
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
@@ -127,15 +133,24 @@ public sealed class WindowsDesktop : IDesktop
             return owner.User != null && owner.User == user.User;
     }
 
-    private static bool StoreDesktop(SafeProcessHandle process)
+    private bool StoreDesktop(SafeProcessHandle process)
     {
         int familySize = 256, fullSize = 256, pathSize = 32768, imageSize = 32768;
         var family = new StringBuilder(familySize);
         var full = new StringBuilder(fullSize);
         var path = new StringBuilder(pathSize);
         var image = new StringBuilder(imageSize);
-        if (Native.GetPackageFamilyName(process, ref familySize, family) != 0 ||
-            Native.GetPackageFullName(process, ref fullSize, full) != 0 ||
+        const int NoPackage = 15700;
+        int result = Native.GetPackageFamilyName(process, ref familySize, family);
+        if (result != 0)
+        {
+            if (result == NoPackage && WaitingState == LinkState.WaitingForDesktop &&
+                Native.QueryFullProcessImageNameW(process, 0, image, ref imageSize) &&
+                DesktopPolicy.LooksLikeDesktop(image.ToString()))
+                WaitingState = LinkState.MissingStoreIdentity;
+            return false;
+        }
+        if (Native.GetPackageFullName(process, ref fullSize, full) != 0 ||
             Native.GetStagedPackageOrigin(full.ToString(), out int origin) != 0 ||
             Native.GetPackagePathByFullName(full.ToString(), ref pathSize, path) != 0 ||
             !Native.QueryFullProcessImageNameW(process, 0, image, ref imageSize)) return false;

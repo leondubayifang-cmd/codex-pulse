@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Pulse.Windows/Tray/TrayLabels.cs" Link="TrayLabels.cs" />
+    <Compile Include="../Pulse.Windows/Host/ActivePortFile.cs" Link="ActivePortFile.cs" />
     <ProjectReference Include="../Pulse.Core/Pulse.Core.csproj" />
     <EmbeddedResource Include="../../Resources/Info.plist" LogicalName="Mac.plist" />
   </ItemGroup>

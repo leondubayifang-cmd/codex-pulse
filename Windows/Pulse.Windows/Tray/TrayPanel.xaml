@@ -188,6 +188,8 @@
                 <DockPanel x:Name="StatusRow" Grid.Row="5" Margin="6,0,0,0">
                     <Button x:Name="Retry" DockPanel.Dock="Right" Content="重试" Foreground="{DynamicResource good}"
                             ToolTip="重新检查已有的本地连接，不会重启桌面端"/>
+                    <Button x:Name="Setup" DockPanel.Dock="Right" Content="连接助手" Foreground="{DynamicResource good}"
+                            Visibility="Collapsed" ToolTip="查看连接建议，或在确认后启动一次商店版桌面端"/>
                     <Ellipse x:Name="Dot" Height="7" Width="7" Margin="0,0,7,0"/>
                     <TextBlock x:Name="Link" Style="{StaticResource MutedText}" AutomationProperties.LiveSetting="Polite"
                                ToolTip="输入栏需要桌面端提供可验证的连接。托盘可以独立显示本地用量。"/>

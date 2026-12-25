@@ -16,10 +16,15 @@ static class TrayTests
         Check(states.Any(s => TrayLabels.Link(s).Contains("未识别") && TrayLabels.MayRetry(s)),
               "persistent layout misses remain retryable");
         Check(states.Select(TrayLabels.Link).Distinct().Count() == states.Length, "distinct statuses");
+        Check(states.Select(s => TrayLabels.Link(s, false)).Distinct().Count() == states.Length, "distinct English statuses");
         foreach (var state in states)
+        {
             Check(TrayLabels.MayRetry(state) == (state is LinkState.WaitingForDesktop or LinkState.Reconnecting
                 or LinkState.WaitingForConnection or LinkState.NoPage or LinkState.NoToolbar
-                or LinkState.UnrecognizedToolbar), $"retry for {state}");
+                or LinkState.UnrecognizedToolbar or LinkState.MissingStoreIdentity or LinkState.MissingPortFile), $"retry for {state}");
+            Check(TrayLabels.ShowSetup(state) == (state is LinkState.WaitingForDesktop or LinkState.WaitingForConnection
+                or LinkState.MissingStoreIdentity or LinkState.MissingPortFile), $"setup for {state}");
+        }
         var sample = new Reading("32", "12M", "99%", "good", "live", "private", "caution", "good");
         Check(TrayLabels.Speed(sample) == ("较快","good"), "speed color");
         var estimate = sample with { State = "estimated" };
